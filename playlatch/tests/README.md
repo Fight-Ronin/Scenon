@@ -20,8 +20,8 @@ The smoke runner discovers every test under `playlatch/tests`. It uses `PYTHON`,
 To exercise the transfer matcher alone, or to run the separate 15-case benchmark with the local Blender, Godot and two capture fixtures, use
 
 ```sh
-"$venv_dir/bin/python" -m unittest playlatch.tests.test_room_transfer
-"$venv_dir/bin/python" -m playlatch.checks.check_room_transfer
+"$venv_dir/bin/python" -m unittest playlatch.tests.test_scene_transfer
+"$venv_dir/bin/python" -m playlatch.checks.check_scene_transfer
 ```
 
 The benchmark creates stable, decimated, renamed, split and merged revisions in a temporary project. It checks the applied materials and translations against Blender face membership for each of the three selected parts.

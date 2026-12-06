@@ -16,7 +16,7 @@ from time import perf_counter
 
 from playlatch import cli
 from playlatch.adapters import get_adapter
-from playlatch.checks import check_room_transfer as replay
+from playlatch.checks import check_scene_transfer as replay
 
 ROOT = Path(__file__).resolve().parents[2]
 MODALITIES = ("arkit", "tum", "replica", "video_stereo", "video_mono")
@@ -328,7 +328,7 @@ def transfer(row, data, work, doctor):
                 write(manifest, result)
                 truth = read(out / f"{case}.truth.json")
                 args = [godot, "--headless", "--log-file", out / "godot.log", "--path", out,
-                        "--script", script.with_name("apply_room_transfer.gd"), "--", model, manifest,
+                        "--script", script.with_name("apply_scene_transfer.gd"), "--", model, manifest,
                         "res://generated/" + source.name]
                 if case == "D":
                     args.append("--confirm-split")

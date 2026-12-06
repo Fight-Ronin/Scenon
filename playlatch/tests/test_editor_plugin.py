@@ -14,10 +14,10 @@ from unittest.mock import patch
 import numpy as np
 
 from playlatch.adapters import arkitscenes
-from playlatch.core import glb, room_upgrade
-from playlatch.tests.test_arkit_room_play import BUNDLED, ROOT, TRIAL
+from playlatch.core import glb, scene_upgrade
+from playlatch.tests.test_scene_package_play import BUNDLED, ROOT, TRIAL
 from playlatch.tests.test_core_scene_agnostic import make_revision
-from playlatch.tests.test_room_upgrade import write_canonical_asset
+from playlatch.tests.test_scene_upgrade import write_canonical_asset
 
 
 PART = "DiningTabletop"
@@ -294,7 +294,7 @@ class EditorPluginTests(unittest.TestCase):
                            'shape = SubResource("sphere")\n')
         generated = self.room / "generated"
         reference, = generated.glob("*.glb")
-        nodes = room_upgrade.mesh_nodes(*glb.load_glb(reference), np.eye(4))
+        nodes = scene_upgrade.mesh_nodes(*glb.load_glb(reference), np.eye(4))
         tabletop = next(node for node in nodes if node.name == PART)
         asset = write_canonical_asset(self.work / "studio finish.glb", tabletop.triangles)
         self.install_editor_driver()
@@ -327,7 +327,7 @@ class EditorPluginTests(unittest.TestCase):
                 self.assertEqual((cold["diagnostics"], cold["runtime_pending"]), ([], []))
         before = {p.name: glb.digest(p) for p in generated.iterdir() if p.is_file()}
         x, y = np.eye(2)
-        spike = room_upgrade._make_box_local(np.zeros(2), .03, .03, x, y, 0., 2.)
+        spike = scene_upgrade._make_box_local(np.zeros(2), .03, .03, x, y, 0., 2.)
         bad = write_canonical_asset(self.work / "obstruction.glb", spike)
         rejected = self.inspect("upgrade", sys.executable, MARKS, TRIAL / "raw", "", bad)
         self.assertNotEqual(rejected["code"], 0)

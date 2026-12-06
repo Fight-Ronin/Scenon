@@ -20,7 +20,7 @@ def godot_run(binary, project, work, mode):
     if mode == "import":
         args += ["--headless", "--import"]
     else:
-        args += ["--script", str(Path(__file__).with_name("capture_route_room.gd").resolve()),
+        args += ["--script", str(Path(__file__).with_name("capture_route_scene.gd").resolve()),
                  "--", mode, str(work / mode)]
     started = perf_counter()
     run = subprocess.run(args, capture_output=True, text=True, timeout=180)

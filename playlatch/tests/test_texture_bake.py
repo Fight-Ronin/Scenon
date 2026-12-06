@@ -17,7 +17,7 @@ from PIL import Image
 
 from playlatch import cli
 from playlatch.adapters import arkitscenes, polycam, tum_rgbd
-from playlatch.core import glb, room_export
+from playlatch.core import glb, scene_export
 from playlatch.core.capture import InMemoryCaptureSource, ViewObservation
 from playlatch.core.texture_bake import (
     _rasterize, bake_atlas, bake_pbr_maps, compute_corner_tangents, pack_uv_atlas, rebake_glb_contact_ao,
@@ -42,7 +42,7 @@ def mesh_part(name, vertices, faces, color):
     tri = vertices[faces]
     normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-    return room_export.MeshPart(name, vertices, faces, normals, np.tile(color, (len(faces), 1)).astype(np.uint8))
+    return scene_export.MeshPart(name, vertices, faces, normals, np.tile(color, (len(faces), 1)).astype(np.uint8))
 
 
 def wall():
@@ -123,7 +123,7 @@ def contact_room(path, *, pbr=False, size=192):
         orm, normal, _ = bake_pbr_maps(parts, uv, atlas, texture_size=size)
         maps = dict(orm_rgb=orm, normal_rgb=normal)
     table.vertices[:, 0] += 1  # Export local geometry so the placement lives entirely on the glTF node.
-    room_export.write_mesh(path, parts, np.eye(4), atlas_rgb=atlas, uv_per_part=uv, **maps)
+    scene_export.write_mesh(path, parts, np.eye(4), atlas_rgb=atlas, uv_per_part=uv, **maps)
     doc, binary = glb.load_glb(path)
     doc["nodes"][2]["translation"] = [-1., 0., 0.]
     glb.save_glb(path, doc, binary)
@@ -370,17 +370,17 @@ class TextureTests(unittest.TestCase):
         uv, _ = pack_uv_atlas([part], texture_size=64)
         rgb = np.full((64, 64, 3), 128, np.uint8)
         path = root / "reflected.glb"
-        room_export.write_mesh(path, [part], np.diag([-1., 1., 1., 1.]), uv_per_part=uv, atlas_rgb=rgb,
+        scene_export.write_mesh(path, [part], np.diag([-1., 1., 1., 1.]), uv_per_part=uv, atlas_rgb=rgb,
                                normal_rgb=rgb)
         doc, binary = glb.load_glb(path)
         self.assertEqual(doc["materials"][0]["normalTexture"]["index"], 1)
         check_frame(doc, binary, -1)
-        room_export.write_mesh(path, [part], np.eye(4), uv_per_part=uv, atlas_rgb=rgb, orm_rgb=rgb)
+        scene_export.write_mesh(path, [part], np.eye(4), uv_per_part=uv, atlas_rgb=rgb, orm_rgb=rgb)
         doc, _ = glb.load_glb(path)
         self.assertNotIn("TANGENT", doc["meshes"][0]["primitives"][0]["attributes"])
         for option in ("orm_rgb", "normal_rgb"):
             with self.assertRaisesRegex(ValueError, "PBR surface maps require atlas_rgb"):
-                room_export.write_mesh(path, [part], np.eye(4), **{option: rgb})
+                scene_export.write_mesh(path, [part], np.eye(4), **{option: rgb})
 
     def test_corner_tangent_fallback(self):
         # Collapsed UVs on the first face, and a raw tangent parallel to N on the second.
@@ -608,7 +608,7 @@ class TextureTests(unittest.TestCase):
         uv, _ = pack_uv_atlas([part], texture_size=64)
         transform = np.diag([-1., 1., 1., 1.])
         root = Path(self.enterContext(TemporaryDirectory()))
-        room_export.write_mesh(root / "wall.glb", [part], transform,
+        scene_export.write_mesh(root / "wall.glb", [part], transform,
                                atlas_rgb=np.zeros((64, 64, 3), np.uint8), uv_per_part=uv)
         doc, binary = glb.load_glb(root / "wall.glb")
         attr = doc["meshes"][0]["primitives"][0]["attributes"]
@@ -641,7 +641,7 @@ class TextureTests(unittest.TestCase):
                 for textured in (False, True):
                     with self.subTest(angle=angle, reflected=transform[0, 0] < 0, textured=textured):
                         options = dict(atlas_rgb=np.zeros((64, 64, 3), np.uint8), uv_per_part=uv) if textured else {}
-                        room_export.write_mesh(root / "fold.glb", [part], transform, **options)
+                        scene_export.write_mesh(root / "fold.glb", [part], transform, **options)
                         doc, binary = glb.load_glb(root / "fold.glb")
                         attr = doc["meshes"][0]["primitives"][0]["attributes"]
                         actual = glb.array(doc, binary, attr["NORMAL"])

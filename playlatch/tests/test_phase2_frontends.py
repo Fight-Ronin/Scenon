@@ -14,9 +14,9 @@ import numpy as np
 from PIL import Image
 
 from playlatch import cli
-from playlatch.core import glb, room_export
+from playlatch.core import glb, scene_export
 from playlatch.core.capture import InMemoryCaptureSource, ViewObservation
-from playlatch.core.room_transfer import mesh_nodes
+from playlatch.core.scene_transfer import mesh_nodes
 from playlatch.core.texture_bake import pack_uv_atlas, rebake_glb_parts
 from playlatch.core.visibility import depth_buffer
 from playlatch.frontends.candidate_providers import (
@@ -105,8 +105,8 @@ class Phase2FrontendTests(unittest.TestCase):
             frozen, source, "RedCube", 0.0,
             point_xy=(64, 48), backend="depth_region", output_dir=out_dir, capture_id="synth",
         )
-        # Selection validates cleanly under room_export's strict schema.
-        normalized = room_export.normalize_selection(res.selection)
+        # Selection validates cleanly under scene_export's strict schema.
+        normalized = scene_export.normalize_selection(res.selection)
         self.assertEqual(len(normalized["parts"]), 1)
         self.assertEqual(normalized["parts"][0]["name"], "RedCube")
         self.assertGreaterEqual(res.stats["views_voted"], 2)
@@ -158,7 +158,7 @@ class Phase2FrontendTests(unittest.TestCase):
         n = np.tile([0.0, 0.0, 1.0], (len(f), 1))
         c = np.full((len(f), 3), 200, np.uint8)
         sample_glb = self.work / "sample.glb"
-        room_export.write_mesh(sample_glb, [room_export.MeshPart("Cube", v, f, n, c)], np.eye(4))
+        scene_export.write_mesh(sample_glb, [scene_export.MeshPart("Cube", v, f, n, c)], np.eye(4))
         glb_bytes = sample_glb.read_bytes()
 
         # 1. LocalLibraryProvider
@@ -231,16 +231,16 @@ class Phase2FrontendTests(unittest.TestCase):
         b_n = np.cross(b_tri[:, 1] - b_tri[:, 0], b_tri[:, 2] - b_tri[:, 0])
         b_n /= np.linalg.norm(b_n, axis=1, keepdims=True)
 
-        shell_part = room_export.MeshPart("RoomShell", floor_v, floor_f, f_n,
+        shell_part = scene_export.MeshPart("RoomShell", floor_v, floor_f, f_n,
                                           np.full((len(floor_f), 3), [120, 125, 130], np.uint8))
-        box_part = room_export.MeshPart("RedCube", box_v, box_f, b_n,
+        box_part = scene_export.MeshPart("RedCube", box_v, box_f, b_n,
                                         np.full((len(box_f), 3), [20, 20, 20], np.uint8))
 
         # Write a textured GLB where RoomShell has a distinctive green embedded PNG texture at index 0.
         uvs, _ = pack_uv_atlas([shell_part, box_part], texture_size=64)
         green_atlas = np.full((64, 64, 3), [10, 220, 40], dtype=np.uint8)
         in_glb = self.work / "v2_in.glb"
-        room_export.write_mesh(in_glb, [shell_part, box_part], tf, atlas_rgb=green_atlas, uv_per_part=uvs)
+        scene_export.write_mesh(in_glb, [shell_part, box_part], tf, atlas_rgb=green_atlas, uv_per_part=uvs)
         # Give RedCube a non-zero base-center pivot translation (matching upgrade_room output!).
         doc, raw_bin = glb.load_glb(in_glb)
         binary = bytearray(raw_bin)

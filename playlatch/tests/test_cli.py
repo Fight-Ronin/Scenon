@@ -245,7 +245,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("Cannot detect capture format", err.getvalue())
 
     def test_check_room(self):
-        verify = self.enterContext(patch("playlatch.checks.check_route_room.verify"))
+        verify = self.enterContext(patch("playlatch.checks.check_route_scene.verify"))
         dirs = ["frozen", "raw", "output"]
         paths = [Path(name) for name in dirs]
         main(["check-room", *dirs])
@@ -418,25 +418,10 @@ class CliTests(unittest.TestCase):
                 run.assert_called_with(["bash", script], env=expected)
 
     def test_generic_scene_modules_and_bare_verb_cli_aliases(self):
-        from playlatch.core import (
-            room_export, room_package, room_transfer, room_upgrade,
-            scene_export, scene_package, scene_transfer, scene_upgrade,
-        )
-        from playlatch.frontends import (
-            assetize, build_room, build_scene, room_audit, room_plan, scene_audit, scene_plan,
-        )
+        from playlatch.core import scene_export, scene_package, scene_transfer, scene_upgrade
+        from playlatch.frontends import assetize, build_scene, scene_audit, scene_plan
 
-        # Canonical scene_* modules and legacy room_* shims must be the exact same module objects.
-        for canonical, legacy in (
-            (scene_export, room_export),
-            (scene_package, room_package),
-            (scene_transfer, room_transfer),
-            (scene_upgrade, room_upgrade),
-            (scene_audit, room_audit),
-            (scene_plan, room_plan),
-            (build_scene, build_room),
-        ):
-            self.assertIs(canonical, legacy)
+        # Canonical scene_* modules expose scene_* entry points and legacy *_room function aliases.
         self.assertIs(scene_package.publish_scene, scene_package.publish_room)
         self.assertIs(scene_export.revise_scene, scene_export.revise_room)
         self.assertIs(scene_transfer.match_scene, scene_transfer.match_room)
@@ -445,6 +430,18 @@ class CliTests(unittest.TestCase):
         self.assertIs(scene_audit.audit_scene, scene_audit.audit_room)
         self.assertIs(scene_plan.plan_scene, scene_plan.plan_room)
         self.assertIs(build_scene.build_scene, build_scene.build_room)
+
+        # Legacy duplicate room_* shim files are retired.
+        for retired in (
+            "playlatch/core/room_export.py",
+            "playlatch/core/room_package.py",
+            "playlatch/core/room_transfer.py",
+            "playlatch/core/room_upgrade.py",
+            "playlatch/frontends/room_audit.py",
+            "playlatch/frontends/room_plan.py",
+            "playlatch/frontends/build_room.py",
+        ):
+            self.assertFalse((ROOT / retired).exists(), retired)
 
         # Bare-verb subcommands and --scene-height-m must route identically to legacy *-room aliases.
         export_fn = self.enterContext(patch("playlatch.adapters.arkitscenes.export", autospec=True))

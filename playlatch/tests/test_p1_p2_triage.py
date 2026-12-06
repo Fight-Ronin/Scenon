@@ -14,10 +14,10 @@ from PIL import Image
 
 from playlatch.core import glb
 from playlatch.core.capture import CaptureSource, ViewObservation
-from playlatch.frontends.build_room import build_room
+from playlatch.frontends.build_scene import build_room
 from playlatch.frontends.render_qa import _parse_tscn_positions, render_qa
-from playlatch.frontends.room_audit import audit_room
-from playlatch.frontends.room_plan import plan_room
+from playlatch.frontends.scene_audit import audit_room
+from playlatch.frontends.scene_plan import plan_room
 
 
 def _box_mesh(lo, hi, *, subdiv=3, noise=0.0, seed=0):
@@ -362,7 +362,7 @@ class TestP1P2TriageAndQA(unittest.TestCase):
                 captured["payload"] = payload
                 return fake_vlm_reply
 
-            with patch("playlatch.frontends.room_plan._json_request", side_effect=_fake_json_request):
+            with patch("playlatch.frontends.scene_plan._json_request", side_effect=_fake_json_request):
                 v_plan = plan_room(
                     audit, planner="vlm", budget_cloud_calls=1, overview_png=overview,
                     api_key="sk-test-dummy", vlm_model="gpt-4o-mini",
@@ -471,10 +471,10 @@ class TestP1P2TriageAndQA(unittest.TestCase):
                 return {"upgraded_parts": list(kw["part_names"]), "published": True, "final_v2_glb": str(v1_glb)}
 
             with (
-                patch("playlatch.frontends.build_room.audit_room", return_value=fake_audit),
-                patch("playlatch.frontends.build_room.auto_select_part", side_effect=_fake_auto_select),
-                patch("playlatch.frontends.build_room.build_cloud_provider", return_value=MagicMock()),
-                patch("playlatch.frontends.build_room.assetize_room", side_effect=_fake_assetize),
+                patch("playlatch.frontends.build_scene.audit_room", return_value=fake_audit),
+                patch("playlatch.frontends.build_scene.auto_select_part", side_effect=_fake_auto_select),
+                patch("playlatch.frontends.build_scene.build_cloud_provider", return_value=MagicMock()),
+                patch("playlatch.frontends.build_scene.assetize_room", side_effect=_fake_assetize),
             ):
                 summary = build_room(
                     raw_dir, out_dir,

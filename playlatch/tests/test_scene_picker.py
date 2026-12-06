@@ -20,7 +20,7 @@ import numpy as np
 from PIL import Image
 
 from playlatch.adapters import arkitscenes
-from playlatch.core import room_export, selection_picker
+from playlatch.core import scene_export, selection_picker
 from playlatch.tests.test_core_scene_agnostic import make_capture, make_template
 
 
@@ -115,8 +115,8 @@ class PickerTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 result = self.session.wand_outline(np.float64(0), 48, 36, mode=mode)
                 self.assertEqual((result["pixels"], result["mode"]), (49**2, mode))
-                outline = room_export.polygon(result["outline"])
-                np.testing.assert_array_equal(room_export.selection_mask(view.depth_m.shape, dict(outline=outline, exclude=[])),
+                outline = scene_export.polygon(result["outline"])
+                np.testing.assert_array_equal(scene_export.selection_mask(view.depth_m.shape, dict(outline=outline, exclude=[])),
                                               view.depth_m == 2)
                 mark = dict(name="RedCrate", fit_stamp=0, outline=result["outline"])
                 part, = self.session.preview_selection(dict(capture="studio", parts=[mark]))["parts"]
@@ -150,7 +150,7 @@ class PickerTests(unittest.TestCase):
         self.assertEqual(obj["pixels"], np.count_nonzero(z))
         for x, other in ((25, 60), (60, 25)):
             result = selection_picker.wand_outline(view, x, 30, mode="plane", depth_tol_m=1, normal_deg=12)
-            mask = room_export.selection_mask(z.shape, dict(outline=room_export.polygon(result["outline"]), exclude=[]))
+            mask = scene_export.selection_mask(z.shape, dict(outline=scene_export.polygon(result["outline"]), exclude=[]))
             self.assertTrue(mask[30, x])
             self.assertFalse(mask[30, other])
 
@@ -221,7 +221,7 @@ class PickerTests(unittest.TestCase):
         self.assertEqual(fixture(self.output)[0].selection, clean)
 
         make_template(self.root / "template")
-        result = room_export.export(self.session.mesh, self.session.route, self.session.source, clean,
+        result = scene_export.export(self.session.mesh, self.session.route, self.session.source, clean,
                                     self.root / "room", template=self.root / "template", repair=True)
         self.assertEqual(result["faces"], dict(RoomShell=2, Left=2, Remainder=2, Plane=plane["faces"]))
         self.assertTrue((self.root / "room/generated" / result["glb"]).is_file())
@@ -297,12 +297,12 @@ class FrozenPickerTests(unittest.TestCase):
         status, preview = request("POST", "/api/preview", dict(capture=session.capture_id, parts=[generated]))
         self.assertEqual(status, 200, preview.get("error"))
         part, = preview["parts"]
-        frame = room_export.fit_frame(session.source, stamp, session.allowed)
+        frame = scene_export.fit_frame(session.source, stamp, session.allowed)
         reference_mark = copy.deepcopy(mark)
-        room_export.normalize_part(reference_mark)
-        room_export.normalize_part(generated)
-        reference = room_export.selected_faces(session.mesh, frame, reference_mark)
-        selected = room_export.selected_faces(session.mesh, frame, generated)
+        scene_export.normalize_part(reference_mark)
+        scene_export.normalize_part(generated)
+        reference = scene_export.selected_faces(session.mesh, frame, reference_mark)
+        selected = scene_export.selected_faces(session.mesh, frame, generated)
         common = np.count_nonzero(reference & selected)
         self.assertEqual(part["faces"], selected.sum())
         self.assertGreater(common, 0.60 * reference.sum())

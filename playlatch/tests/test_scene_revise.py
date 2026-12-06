@@ -10,8 +10,8 @@ import unittest
 import numpy as np
 
 from playlatch.adapters import arkitscenes
-from playlatch.checks import check_room_transfer as benchmark
-from playlatch.core import glb, room_export
+from playlatch.checks import check_scene_transfer as benchmark
+from playlatch.core import glb, scene_export
 from playlatch.tests.test_core_scene_agnostic import make_capture, make_revision
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,14 +64,14 @@ class PublishTests(unittest.TestCase):
                 "faces": np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]]),
                 "colors": np.full((4, 3), 100, dtype="u1"), "normals": np.tile([0., 0., 1.], (4, 1))}
         route = dict(time=[0], world_to_cam=[view.world_to_cam], k=[view.k], size=[view.size], fit_stamps=[0])
-        info = room_export.export(mesh, route, self.source, self.selection, self.room,
+        info = scene_export.export(mesh, route, self.source, self.selection, self.room,
                                   template=arkitscenes.TEMPLATE)
         self.generated = self.room / "generated"
         self.reference = self.generated / info["glb"]
         self.layout = self.generated / "layout.tscn"
 
     def revise(self, path, **options):
-        return room_export.revise_room(self.room, path, self.selection, self.source, **options)
+        return scene_export.revise_room(self.room, path, self.selection, self.source, **options)
 
     def test_blocked_report_only_and_explicit_audit(self):
         for case in ("merge", "missing"):

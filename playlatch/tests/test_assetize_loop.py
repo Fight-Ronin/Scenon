@@ -15,13 +15,13 @@ from PIL import Image
 
 from playlatch import cli
 from playlatch.checks.assetize_probe import GODOT_PROBE, command, generate_table
-from playlatch.core import glb, room_export, room_upgrade
-from playlatch.core.room_transfer import match_room
+from playlatch.core import glb, scene_export, scene_upgrade
+from playlatch.core.scene_transfer import match_room
 from playlatch.frontends.assetize import assetize_room
 from playlatch.frontends.candidate_providers import (
     CommandCandidateProvider, HttpImageTo3DProvider, LocalLibraryProvider, collect_candidates,
 )
-from playlatch.tests import test_room_upgrade as fixtures
+from playlatch.tests import test_scene_upgrade as fixtures
 from playlatch.tests.test_texture_bake import MARKS, ROOT, TRIAL, export_cli
 
 
@@ -126,8 +126,8 @@ class AssetizeLoopTests(unittest.TestCase):
                 reports.append(dict(name=n, upgraded=True, candidates=[candidate]))
             return dict(parts=reports, upgraded_parts=part_names, healed_floor_faces=0, v2_glb=str(output))
 
-        with patch.object(room_upgrade, "build_part_brief", return_value=summary) as brief, \
-                patch.object(room_upgrade, "upgrade_room", side_effect=upgrade):
+        with patch.object(scene_upgrade, "build_part_brief", return_value=summary) as brief, \
+                patch.object(scene_upgrade, "upgrade_room", side_effect=upgrade):
             result = assetize_room(self.work, self.selection, self.source, v1_glb=self.v1, work_dir=self.work / "multi",
                                    providers=[LegacyProvider()], rebake_uv="never", target_fs_max=.01, max_rounds=2)
         brief.assert_called_once()

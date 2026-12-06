@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 
 from playlatch.adapters import arkitscenes
-from playlatch.core import room_export as room
+from playlatch.core import scene_export as room
 from playlatch.core.capture import backproject
 from playlatch.core.glb import array, digest, load_glb
 

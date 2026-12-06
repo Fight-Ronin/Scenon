@@ -22,12 +22,16 @@ import numpy as np
 
 from playlatch.adapters.arkitscenes import digest
 from playlatch.checks import prepare_wp2c_trial as trial
+from playlatch.cli import node_executable
 from playlatch.core.selection_picker import HTML, PickerServer
 from playlatch.tests.test_core_scene_agnostic import make_revision
-from playlatch.tests.test_pick_room import fixture
+from playlatch.tests.test_scene_picker import fixture
 
 
-@unittest.skipUnless(shutil.which("node"), "Node.js needed to exercise browser click handlers")
+NODE = node_executable()
+
+
+@unittest.skipUnless(NODE, "Node.js needed to exercise browser click handlers")
 class PickerBrowserTests(unittest.TestCase):
     def run_browser(self, checks, mode=""):
         script = HTML.split("<script>")[1].split("</script>")[0]
@@ -66,7 +70,7 @@ async function fetch(path, options) {
   return {ok:true,json:async()=>data};
 }
 """
-        subprocess.run(["node", "-e", browser + script + checks, mode], check=True, timeout=8)
+        subprocess.run([NODE, "-e", browser + script + checks, mode], check=True, timeout=8)
 
     def test_unsaved_confirmation_and_inflight_save(self):
         checks = r"""

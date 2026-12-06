@@ -13,7 +13,7 @@ from playlatch.adapters.arkitscenes import export
 ROOT = Path(__file__).resolve().parents[2]
 TRIAL = ROOT / "outputs/playlatch/route-trial/41069021"
 BUNDLED = ROOT / "outputs/tools/Godot.app/Contents/MacOS/Godot"
-CHECK = ROOT / "playlatch/checks/check_arkit_room_package.gd"
+CHECK = ROOT / "playlatch/checks/check_scene_package.gd"
 AUTHORED = ("project.godot", "room.tscn", "review.gd", "review.tscn", "tabletop.tres")
 
 

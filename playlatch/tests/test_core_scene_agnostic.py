@@ -8,7 +8,7 @@ import unittest
 
 import numpy as np
 
-from playlatch.core import glb, reconstruct, room_export, room_transfer
+from playlatch.core import glb, reconstruct, scene_export, scene_transfer
 from playlatch.core.capture import InMemoryCaptureSource, ViewObservation
 
 
@@ -146,19 +146,19 @@ class CoreSceneTests(unittest.TestCase):
         transform = np.array([[0., 0., 1., 5.], [0., 1., 0., 3.], [-1., 0., 0., -2.], [0., 0., 0., 1.]])
         corners = np.array([[-0.6, -0.6, -2], [0.6, -0.6, -2], [0.6, 0.6, -2], [-0.6, 0.6, -2]])
         faces = np.array([[0, 1, 2], [0, 2, 3]])
-        part = room_export.MeshPart("RedCrate", corners, faces, np.array([[0, 0, 1.]] * 2),
+        part = scene_export.MeshPart("RedCrate", corners, faces, np.array([[0, 0, 1.]] * 2),
                                     np.array([[220, 25, 10]] * 2, np.uint8))
         mark = dict(name=part.name, fit_stamp=0, outline=[[24, 12], [72, 12], [72, 60], [24, 60]])
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "translated.glb"
             selection = Path(tmp) / "marks.json"
             selection.write_text(json.dumps(dict(capture="studio", parts=[mark])))
-            room_export.write_mesh(path, [part], transform)
+            scene_export.write_mesh(path, [part], transform)
             doc, binary = glb.load_glb(path)
             pos = doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"]
             np.testing.assert_allclose(glb.array(doc, binary, pos),
                                        (corners @ transform[:3, :3].T + transform[:3, 3])[faces.ravel()])
-            manifest = room_transfer.match_room(path, selection, source, v1_glb=path, capture_to_gltf=transform)
+            manifest = scene_transfer.match_room(path, selection, source, v1_glb=path, capture_to_gltf=transform)
             decision = manifest["parts"][0]["source_backed"]
             self.assertEqual((decision["status"], decision["recipients"]), ("matched_unique", [1]))
 
@@ -184,7 +184,7 @@ class CoreSceneTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             make_template(root / "template")
-            info = room_export.export(mesh, route, source, select, root / "room", template=root / "template")
+            info = scene_export.export(mesh, route, source, select, root / "room", template=root / "template")
             generated = root / "room/generated"
             layout = (generated / "layout.tscn").read_text()
             self.assertIn('metadata/playlatch_room = "playlatch-room"', layout)
@@ -199,7 +199,7 @@ class CoreSceneTests(unittest.TestCase):
                 with self.subTest(case=case):
                     v2 = root / f"{case}.glb"
                     expected = make_revision(case, v1, v2)
-                    manifest = room_transfer.match_room(v2, select, source, edit, v1_glb=v1)
+                    manifest = scene_transfer.match_room(v2, select, source, edit, v1_glb=v1)
                     self.assertEqual(manifest["v2_sha256"], glb.digest(v2))
                     part, = manifest["parts"]
                     decision = part["source_backed"]

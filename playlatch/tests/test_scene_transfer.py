@@ -6,9 +6,9 @@ import unittest
 import numpy as np
 
 from playlatch.adapters.arkitscenes import ARKIT_TO_GLTF, selection_parts
-from playlatch.core import glb, room_export
+from playlatch.core import glb, scene_export
 from playlatch.core.capture import InMemoryCaptureSource, ViewObservation
-from playlatch.core.room_transfer import MeshNode, decide_part, match_room, mesh_nodes, project_scene
+from playlatch.core.scene_transfer import MeshNode, decide_part, match_room, mesh_nodes, project_scene
 
 
 def quad(x0, x1, y0=-0.5, y1=0.5, z=2.0):
@@ -40,8 +40,8 @@ class RelocationTests(unittest.TestCase):
             faces = np.arange(tri.size // 3).reshape(-1, 3)
             normals = np.tile([0., 0., 1.], (len(faces), 1))
             colors = np.full((len(faces), 3), 127, np.uint8)
-            parts.append(room_export.MeshPart(name, tri.reshape(-1, 3), faces, normals, colors))
-        room_export.write_mesh(self.v1, parts, np.eye(4))
+            parts.append(scene_export.MeshPart(name, tri.reshape(-1, 3), faces, normals, colors))
+        scene_export.write_mesh(self.v1, parts, np.eye(4))
 
     def decisions(self, *, reference=True, edits=None):
         glb.save_glb(self.v2, self.doc, self.binary)
@@ -300,7 +300,7 @@ class RoomTransferTests(unittest.TestCase):
         self.assertEqual(res_bad["status"], "unresolved")
 
     def test_depth_discontinuity_edge_filter_prevents_thin_frame_false_positive(self):
-        from playlatch.core.room_transfer import _verify_completion_freespace
+        from playlatch.core.scene_transfer import _verify_completion_freespace
 
         # Thin horizontal rail (height 0.16m) at z=2.0m above background at z=3.5m.
         rail = MeshNode(7, "Rail", "Rail", quad(-0.5, 0.5, -0.08, 0.08, 2.0))
@@ -321,7 +321,7 @@ class RoomTransferTests(unittest.TestCase):
         self.assertLess(res["tot_fs_violation_ratio"], 0.05)
 
     def test_view_balanced_freespace_blocks_near_view_dilution(self):
-        from playlatch.core.room_transfer import _verify_completion_freespace
+        from playlatch.core.scene_transfer import _verify_completion_freespace
 
         # View 0: huge near-top view (4000 px, 0% violation).
         # Views 1 & 2: smaller side views (100 px each, 50% violation).
@@ -360,10 +360,10 @@ class RoomTransferTests(unittest.TestCase):
         source = InMemoryCaptureSource([view])
         square = np.concatenate([quad(-0.3, 0.3, -0.3, 0.3, 2.0), quad(0.25, 0.36, 0.20, 0.30, 2.0)])
         faces = np.arange(square.size // 3).reshape(-1, 3)
-        part = room_export.MeshPart("Square", square.reshape(-1, 3), faces,
+        part = scene_export.MeshPart("Square", square.reshape(-1, 3), faces,
                                     np.tile([0.0, 0.0, 1.0], (len(faces), 1)),
                                     np.full((len(faces), 3), 127, np.uint8))
-        room_export.write_mesh(v1, [part], np.eye(4))
+        scene_export.write_mesh(v1, [part], np.eye(4))
         doc, binary = glb.load_glb(v1)
         node = doc["nodes"][1]
         node["name"] = "MovedSquare"

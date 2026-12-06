@@ -165,7 +165,7 @@ def run_benchmark(tmp):
                 manifest_path.write_text(json.dumps(manifest, allow_nan=False))
                 truth = json.loads((out / f"{case}.truth.json").read_text())
                 log = command([GODOT, "--headless", "--log-file", tmp / "godot.log", "--path", out,
-                               "--script", Path(__file__).with_name("apply_room_transfer.gd").resolve(),
+                               "--script", Path(__file__).with_name("apply_scene_transfer.gd").resolve(),
                                "--", glb, manifest_path, "res://generated/" + asset,
                                *(["--confirm-split"] if case == "D" else [])], tmp)
                 records = [json.loads(s[7:]) for s in log.splitlines() if s.startswith("RESULT ")]

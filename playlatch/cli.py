@@ -115,6 +115,21 @@ def _model_check():
     return {"ok": exists, "exists": exists, "path": str(path), "size_bytes": info.st_size if exists else 0}
 
 
+def node_executable():
+    for candidate in (
+        os.getenv("NODE"),
+        "node",
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+        "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node",
+    ):
+        if candidate:
+            found = shutil.which(os.path.expanduser(candidate))
+            if found:
+                return found
+    return None
+
+
 def _tool_checks():
     try:
         godot = godot_executable(None)
@@ -133,7 +148,7 @@ def _tool_checks():
             blender = shutil.which(os.path.expanduser(candidate))
             if blender:
                 break
-    node = shutil.which("node")
+    node = node_executable()
     return {
         "godot": {"ok": bool(godot), "path": godot, "version": version},
         "blender": {"ok": bool(blender), "path": blender},
@@ -514,7 +529,7 @@ def build_room_cmd(args):
 
 
 def check_room(args):
-    from playlatch.checks.check_route_room import verify
+    from playlatch.checks.check_route_scene import verify
 
     verify(args.frozen_dir, args.raw_dir, args.output_dir, args.godot, args.ffmpeg)
 

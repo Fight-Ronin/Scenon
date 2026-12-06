@@ -16,10 +16,10 @@ import numpy as np
 from PIL import Image
 
 from playlatch import cli
-from playlatch.core import glb, room_upgrade
+from playlatch.core import glb, scene_upgrade
 from playlatch.core.capture import InMemoryCaptureSource, ViewObservation, backproject
 from playlatch.core.glb import load_glb
-from playlatch.core.room_transfer import MeshNode, match_room, mesh_nodes, project_scene
+from playlatch.core.scene_transfer import MeshNode, match_room, mesh_nodes, project_scene
 
 
 def _make_camera(eye, target, up=(0.0, 0.0, 1.0)):
@@ -70,14 +70,14 @@ def _build_synthetic_room(tmp, part_name, part_tris, shell_tris, camera_eyes, ta
         part_spec["normal_filter"] = normal_filter
     selection = dict(capture="synthetic", parts=[part_spec])
 
-    # Build v1 GLB via room_export using only the observed v1 geometry (e.g., flat tabletop slice or raw part)
+    # Build v1 GLB via scene_export using only the observed v1 geometry (e.g., flat tabletop slice or raw part)
     return source, selection, z_up_to_gltf
 
 
 def _write_v1_glb(path, shell_tris, part_name, part_v1_tris, capture_to_gltf):
     """Write a minimal valid embedded v1 GLB matching PlayLatch's RoomGeometry hierarchy."""
     from playlatch.core.glb import save_glb
-    from playlatch.core.room_upgrade import _append_primitive, _triangles_to_gltf_buffers
+    from playlatch.core.scene_upgrade import _append_primitive, _triangles_to_gltf_buffers
 
     doc = dict(
         asset=dict(version="2.0", generator="playlatch-test"),
@@ -113,8 +113,8 @@ def write_canonical_asset(path, gltf_triangles):
                nodes=[dict(mesh=0)], accessors=[], bufferViews=[], buffers=[{}])
     binary = bytearray()
     colors = np.tile([[42, 115, 210], [192, 75, 32]], (len(rotated), 1))[:len(rotated)]
-    pos, norm, col, idx, _ = room_upgrade._triangles_to_gltf_buffers(rotated, colors, np.eye(4), np.zeros(3))
-    prim = room_upgrade._append_primitive(doc, binary, pos, norm, col, idx, None)
+    pos, norm, col, idx, _ = scene_upgrade._triangles_to_gltf_buffers(rotated, colors, np.eye(4), np.zeros(3))
+    prim = scene_upgrade._append_primitive(doc, binary, pos, norm, col, idx, None)
     doc["meshes"] = [dict(primitives=[prim])]
     glb.save_glb(path, doc, binary)
     return path
@@ -213,9 +213,9 @@ class RoomUpgradeTests(unittest.TestCase):
 
     def test_upgrades_round_table_and_heals_floor(self):
         # True scene has a round pedestal table; v1 scan only captured the thin circular tabletop!
-        slab = room_upgrade._make_frustum_local(0.0, 0.0, -0.035, 0.0, 0.42, 0.42, segments=28)
-        col = room_upgrade._make_frustum_local(0.0, 0.0, -0.75, -0.035, 0.04, 0.04, segments=16)
-        base = room_upgrade._make_frustum_local(0.0, 0.0, -0.75, -0.70, 0.22, 0.06, segments=20)
+        slab = scene_upgrade._make_frustum_local(0.0, 0.0, -0.035, 0.0, 0.42, 0.42, segments=28)
+        col = scene_upgrade._make_frustum_local(0.0, 0.0, -0.75, -0.035, 0.04, 0.04, segments=16)
+        base = scene_upgrade._make_frustum_local(0.0, 0.0, -0.75, -0.70, 0.22, 0.06, segments=20)
         true_table = np.concatenate([slab, col, base])
 
         eyes = [(-0.9, -0.9, 1.0), (1.3, 0.0, 0.2), (0.0, 1.3, 0.2), (-1.2, 0.5, 0.3)]
@@ -227,7 +227,7 @@ class RoomUpgradeTests(unittest.TestCase):
         v2 = self.work / "v2.glb"
         overlay = self.work / "overlay.png"
 
-        report = room_upgrade.upgrade_room(v1, selection, source, v2, heal_floor=True, overlay=overlay)
+        report = scene_upgrade.upgrade_room(v1, selection, source, v2, heal_floor=True, overlay=overlay)
         self.assertEqual(report["upgraded_parts"], ["RoundTable"])
         self.assertEqual(report["parts"][0]["selected_recipe"], "round_pedestal_table")
         self.assertEqual(report["healed_floor_faces"], 2)
@@ -245,9 +245,9 @@ class RoomUpgradeTests(unittest.TestCase):
 
     def test_upgrades_rectangular_table_over_round(self):
         ax_x, ax_y = np.array([1.0, 0.0]), np.array([0.0, 1.0])
-        slab = room_upgrade._make_box_local(np.zeros(2), 1.8, 0.9, ax_x, ax_y, -0.04, 0.0)
+        slab = scene_upgrade._make_box_local(np.zeros(2), 1.8, 0.9, ax_x, ax_y, -0.04, 0.0)
         legs = [
-            room_upgrade._make_box_local(np.array([sx * 0.78, sy * 0.34]), 0.05, 0.05, ax_x, ax_y, -0.75, -0.04)
+            scene_upgrade._make_box_local(np.array([sx * 0.78, sy * 0.34]), 0.05, 0.05, ax_x, ax_y, -0.75, -0.04)
             for sx in (-1.0, 1.0) for sy in (-1.0, 1.0)
         ]
         true_table = np.concatenate([slab, *legs])
@@ -258,14 +258,14 @@ class RoomUpgradeTests(unittest.TestCase):
         )
         v1 = _write_v1_glb(self.work / "v1_rect.glb", self.floor_tris, "DiningTable", slab, tf)
         v2 = self.work / "v2_rect.glb"
-        report = room_upgrade.upgrade_room(v1, selection, source, v2)
+        report = scene_upgrade.upgrade_room(v1, selection, source, v2)
         self.assertEqual(report["parts"][0]["selected_recipe"], "rect_four_leg_table")
         manifest = match_room(v2, selection, source, v1_glb=v1)
         self.assertEqual(manifest["parts"][0]["source_backed"]["status"], "matched_unique")
 
     def test_upgrades_hollow_basket_and_rejects_bad_external_candidate(self):
         ax_x, ax_y = np.array([1.0, 0.0]), np.array([0.0, 1.0])
-        true_bin = room_upgrade._make_hollow_bin_local(np.zeros(2), 0.64, 0.42, ax_x, ax_y, -0.75, -0.43,
+        true_bin = scene_upgrade._make_hollow_bin_local(np.zeros(2), 0.64, 0.42, ax_x, ax_y, -0.75, -0.43,
                                                        bot_w=0.52, bot_h=0.34)
         eyes = [(-0.55, -0.55, 0.35), (0.75, 0.15, 0.15), (-0.15, 0.75, 0.25)]
         source, selection, tf = _build_synthetic_room(
@@ -275,13 +275,13 @@ class RoomUpgradeTests(unittest.TestCase):
         v2 = self.work / "v2_bin.glb"
 
         # Inject an adversarial external/agentic candidate (oversized solid block)
-        bad_agent = room_upgrade.UpgradeCandidate(
+        bad_agent = scene_upgrade.UpgradeCandidate(
             recipe="agent_hallucinated_block",
-            triangles=room_upgrade._make_box_local(np.array([0.3, 0.0]), 1.4, 1.2, ax_x, ax_y, -0.75, 0.1),
+            triangles=scene_upgrade._make_box_local(np.array([0.3, 0.0]), 1.4, 1.2, ax_x, ax_y, -0.75, 0.1),
             rgb=(200, 180, 150),
             is_completed_3d=True,
         )
-        report = room_upgrade.upgrade_room(v1, selection, source, v2,
+        report = scene_upgrade.upgrade_room(v1, selection, source, v2,
                                            extra_candidates={"Basket": [bad_agent]})
         self.assertEqual(report["parts"][0]["selected_recipe"], "hollow_tapered_bin")
         by_recipe = {c["recipe"]: c for c in report["parts"][0]["candidates"]}
@@ -291,12 +291,12 @@ class RoomUpgradeTests(unittest.TestCase):
     def test_external_glb_candidate_with_downward_leg_completion(self):
         # Tall chair-like part (seat + backrest already tall in v1, legs missing in v1 -> completed downward in external GLB!)
         ax_x, ax_y = np.array([1.0, 0.0]), np.array([0.0, 1.0])
-        seat = room_upgrade._make_box_local(np.array([0.0, 0.0]), 0.44, 0.44, ax_x, ax_y, -0.22, -0.18)
-        back = room_upgrade._make_box_local(np.array([0.0, -0.20]), 0.44, 0.04, ax_x, ax_y, -0.20, 0.22)
+        seat = scene_upgrade._make_box_local(np.array([0.0, 0.0]), 0.44, 0.44, ax_x, ax_y, -0.22, -0.18)
+        back = scene_upgrade._make_box_local(np.array([0.0, -0.20]), 0.44, 0.04, ax_x, ax_y, -0.20, 0.22)
         v1_chair = np.concatenate([seat, back])
         # Thin legs reaching down to floor at z = -0.75 (0.53m below v1 lo_z, while v1 is already 0.44m tall!)
         legs = [
-            room_upgrade._make_box_local(np.array([sx * 0.18, sy * 0.18]), 0.025, 0.025, ax_x, ax_y, -0.75, -0.22)
+            scene_upgrade._make_box_local(np.array([sx * 0.18, sy * 0.18]), 0.025, 0.025, ax_x, ax_y, -0.75, -0.22)
             for sx in (-1.0, 1.0) for sy in (-1.0, 1.0)
         ]
         true_chair = np.concatenate([v1_chair, *legs])
@@ -313,7 +313,7 @@ class RoomUpgradeTests(unittest.TestCase):
         save_glb(ext_glb, doc, binary)
 
         v2 = self.work / "v2_chair.glb"
-        report = room_upgrade.upgrade_room(v1, selection, source, v2,
+        report = scene_upgrade.upgrade_room(v1, selection, source, v2,
                                            extra_candidates={"Chair": [ext_glb]})
         self.assertEqual(report["parts"][0]["selected_recipe"], "external:agent_chair")
         manifest = match_room(v2, selection, source, v1_glb=v1)
@@ -356,7 +356,7 @@ class RoomUpgradeTests(unittest.TestCase):
                 doc["meshes"] = [dict(primitives=[colored, plain])]
                 path = self.work / "colors.glb"
                 glb.save_glb(path, doc, binary)
-                candidate = room_upgrade.load_candidate_glb(path, np.eye(4))
+                candidate = scene_upgrade.load_candidate_glb(path, np.eye(4))
                 np.testing.assert_array_equal(candidate.rgb, [[156, 156, 156], [156, 213, 213],
                                                               [255, 0, 255], [255, 0, 255]])
                 self.assertEqual(candidate.rgb.dtype, np.uint8)
@@ -364,7 +364,7 @@ class RoomUpgradeTests(unittest.TestCase):
                 candidate.metadata["alignment"] = dict(M_gltf=np.eye(4).tolist())
                 out = dict(bufferViews=[], accessors=[], materials=[])
                 out_bin = bytearray()
-                fan, strip = room_upgrade._merge_candidate(out, out_bin, candidate, np.zeros(3), None)
+                fan, strip = scene_upgrade._merge_candidate(out, out_bin, candidate, np.zeros(3), None)
                 self.assertEqual(out["materials"][fan["material"]], doc["materials"][0])
                 self.assertEqual(fan["material"], strip["material"])
                 mirrored_vertices = vertices * [-1, 1, 1]
@@ -379,8 +379,8 @@ class RoomUpgradeTests(unittest.TestCase):
     def canonical_table_fixture(self):
         center = np.array([1.6, 0.7])
         x, y = np.eye(2)
-        slab = room_upgrade._make_box_local(center, 1.8, 0.9, x, y, -0.04, 0.)
-        legs = [room_upgrade._make_box_local(center + [sx * .77, sy * .31], .09, .09, x, y, -.75, -.04)
+        slab = scene_upgrade._make_box_local(center, 1.8, 0.9, x, y, -0.04, 0.)
+        legs = [scene_upgrade._make_box_local(center + [sx * .77, sy * .31], .09, .09, x, y, -.75, -.04)
                 for sx in (-1, 1) for sy in (-1, 1)]
         table = np.concatenate([slab, *legs])
         offset = np.r_[center, 0.]
@@ -394,7 +394,7 @@ class RoomUpgradeTests(unittest.TestCase):
         source, selection, tf, v1, table = self.canonical_table_fixture()
         asset = write_canonical_asset(self.work / "studio table.glb", table @ tf[:3, :3].T)
         v2 = self.work / "v2.glb"
-        report = room_upgrade.upgrade_room(v1, selection, source, v2, extra_candidates={"Table": [asset]},
+        report = scene_upgrade.upgrade_room(v1, selection, source, v2, extra_candidates={"Table": [asset]},
                                            heal_floor=True)
         part, = report["parts"]
         winner = next(c for c in part["candidates"] if c["recipe"] == part["selected_recipe"])
@@ -445,7 +445,7 @@ class RoomUpgradeTests(unittest.TestCase):
             "KHR_texture_transform": dict(offset=[.15, .35], scale=[.6, .8])}
         glb.save_glb(asset, src, src_bin)
         v2 = self.work / "v2.glb"
-        result = room_upgrade.upgrade_room(v1, selection, source, v2, extra_candidates={"Table": [asset]})
+        result = scene_upgrade.upgrade_room(v1, selection, source, v2, extra_candidates={"Table": [asset]})
         part, = result["parts"]
         winner = next(c for c in part["candidates"] if c["recipe"] == part["selected_recipe"])
         align = winner["metadata"]["alignment"]
@@ -509,7 +509,7 @@ class RoomUpgradeTests(unittest.TestCase):
         flat /= np.linalg.norm(flat, axis=1, keepdims=True)
         np.testing.assert_allclose(glb.array(doc, binary, leg_attrs["NORMAL"]), flat.repeat(3, axis=0), atol=1e-6)
 
-        candidates = room_upgrade.align_external_candidate(room_upgrade.load_candidate_glb(asset, tf),
+        candidates = scene_upgrade.align_external_candidate(scene_upgrade.load_candidate_glb(asset, tf),
             mesh_nodes(room, room_bin, tf)[1], mesh_nodes(room, room_bin, tf)[0], selection["parts"][0], tf)
         aligned = next(c.triangles for c in candidates if c.recipe == part["selected_recipe"])
         actual = mesh_nodes(doc, binary, tf)[1].triangles
@@ -535,22 +535,22 @@ class RoomUpgradeTests(unittest.TestCase):
                 obs.depth_m[floor] -= .35
                 obs.rgb[floor] = [255, 0, 0]
         v2 = self.work / "v2.glb"
-        report = room_upgrade.upgrade_room(v1, selection, source, v2, heal_floor=True)
+        report = scene_upgrade.upgrade_room(v1, selection, source, v2, heal_floor=True)
         self.assertEqual(report["healed_floor_faces"], 2)
         doc, binary = load_glb(v2)
         patch = doc["meshes"][doc["nodes"][1]["mesh"]]["primitives"][-1]
-        rgb = room_upgrade._srgb_bytes(glb.array(doc, binary, patch["attributes"]["COLOR_0"])[:, :3])
+        rgb = scene_upgrade._srgb_bytes(glb.array(doc, binary, patch["attributes"]["COLOR_0"])[:, :3])
         np.testing.assert_array_equal(rgb, np.tile(floor_rgb, (6, 1)))
         shell = mesh_nodes(doc, binary, tf)[0]
-        self.assertEqual(room_upgrade._sample_floor_color(shell.triangles[-2:], shell, [(0, source.observation(0))]),
+        self.assertEqual(scene_upgrade._sample_floor_color(shell.triangles[-2:], shell, [(0, source.observation(0))]),
                          (165, 148, 126))
 
     def test_canonical_obstruction_rejected_in_every_pose(self):
         source, selection, tf, v1, table = self.canonical_table_fixture()
         x, y = np.eye(2)
-        obstruction = room_upgrade._make_box_local(np.array([1.6, -.3]), 1.5, 2., x, y, -.72, -.05)
+        obstruction = scene_upgrade._make_box_local(np.array([1.6, -.3]), 1.5, 2., x, y, -.72, -.05)
         asset = write_canonical_asset(self.work / "blocked.glb", np.concatenate([table, obstruction]) @ tf[:3, :3].T)
-        report = room_upgrade.upgrade_room(v1, selection, source, self.work / "v2.glb",
+        report = scene_upgrade.upgrade_room(v1, selection, source, self.work / "v2.glb",
                                            extra_candidates={"Table": [asset]})
         part, = report["parts"]
         entries = [c for c in part["candidates"] if c["metadata"].get("source_glb") == str(asset)]
@@ -567,9 +567,9 @@ class RoomUpgradeTests(unittest.TestCase):
         source, selection, _ = _build_synthetic_room(self.work, "Table", table, self.floor_tris, eyes,
                                                       np.r_[center, -.2])
         v1 = _write_v1_glb(self.work / "complete.glb", self.floor_tris, "Table", table, tf)
-        block = room_upgrade._make_box_local(center, 1.75, .88, *np.eye(2), -.75, -.04)
+        block = scene_upgrade._make_box_local(center, 1.75, .88, *np.eye(2), -.75, -.04)
         asset = write_canonical_asset(self.work / "solid.glb", np.concatenate([table, block]) @ tf[:3, :3].T)
-        report = room_upgrade.upgrade_room(v1, selection, source, self.work / "v2.glb",
+        report = scene_upgrade.upgrade_room(v1, selection, source, self.work / "v2.glb",
                                            extra_candidates={"Table": [asset]})
         entries = [c for c in report["parts"][0]["candidates"] if c["metadata"].get("source_glb")]
         # From above the tabletop is exact. Side views see through the true legs.
@@ -626,7 +626,7 @@ class RoomUpgradeTests(unittest.TestCase):
     def test_build_part_brief_and_rejected_candidate_diagnostics(self):
         source, selection, tf, v1, table = self.canonical_table_fixture()
         brief_dir = self.work / "briefs"
-        summary = room_upgrade.build_part_brief(v1, selection, source, brief_dir)
+        summary = scene_upgrade.build_part_brief(v1, selection, source, brief_dir)
         self.assertEqual(len(summary["parts"]), 1)
         part_entry = summary["parts"][0]
         self.assertEqual(part_entry["name"], "Table")
@@ -641,12 +641,12 @@ class RoomUpgradeTests(unittest.TestCase):
         # Run upgrade-room with --diagnose on an adversarial oversized candidate:
         # even when rejected, diagnostics must write a visual strip and 3D violation centroid!
         center = np.array([1.6, .7])
-        bad_tris = room_upgrade._make_box_local(center + np.array([0.4, 0.0]), 2.6, 1.8, *np.eye(2), -.75, .25)
-        bad_cand = room_upgrade.UpgradeCandidate(
+        bad_tris = scene_upgrade._make_box_local(center + np.array([0.4, 0.0]), 2.6, 1.8, *np.eye(2), -.75, .25)
+        bad_cand = scene_upgrade.UpgradeCandidate(
             recipe="external:bad_block", triangles=bad_tris, rgb=(200, 150, 120), is_completed_3d=True,
         )
         diag_dir = self.work / "diag"
-        report = room_upgrade.upgrade_room(
+        report = scene_upgrade.upgrade_room(
             v1, selection, source, self.work / "v2_diag.glb",
             extra_candidates={"Table": [bad_cand]}, diagnose_dir=diag_dir,
         )
@@ -697,7 +697,7 @@ class RoomUpgradeTests(unittest.TestCase):
         glb.save_glb(v1_tex, doc, binary)
 
         v2 = self.work / "v2_textured.glb"
-        report = room_upgrade.upgrade_room(v1_tex, selection, source, v2, heal_floor=True)
+        report = scene_upgrade.upgrade_room(v1_tex, selection, source, v2, heal_floor=True)
         self.assertEqual(report["upgraded_parts"], ["Table"])
         self.assertEqual(report["healed_floor_faces"], 2)
 
@@ -720,14 +720,14 @@ class RoomUpgradeTests(unittest.TestCase):
         # Simulate an occluded back-shell fragment of the old table leg stuck inside RoomShell,
         # plus a distant wall that must NOT be carved.
         x, y = np.eye(2)
-        leftover_leg = room_upgrade._make_box_local(np.array([1.6 + 0.77, 0.7 + 0.31]), 0.08, 0.08, x, y, -0.60, -0.10)
-        far_wall = room_upgrade._make_box_local(np.array([4.5, 0.7]), 0.10, 2.0, x, y, -0.75, 1.5)
+        leftover_leg = scene_upgrade._make_box_local(np.array([1.6 + 0.77, 0.7 + 0.31]), 0.08, 0.08, x, y, -0.60, -0.10)
+        far_wall = scene_upgrade._make_box_local(np.array([4.5, 0.7]), 0.10, 2.0, x, y, -0.75, 1.5)
         shell_tris = np.concatenate([self.floor_tris, leftover_leg, far_wall])
-        slab = room_upgrade._make_box_local(np.array([1.6, 0.7]), 1.8, 0.9, x, y, -0.04, 0.0)
+        slab = scene_upgrade._make_box_local(np.array([1.6, 0.7]), 1.8, 0.9, x, y, -0.04, 0.0)
         v1 = _write_v1_glb(self.work / "v1_leftover.glb", shell_tris, "Table", slab, tf)
 
         v2 = self.work / "v2_carved.glb"
-        report = room_upgrade.upgrade_room(v1, selection, source, v2, heal_floor=False)
+        report = scene_upgrade.upgrade_room(v1, selection, source, v2, heal_floor=False)
         self.assertEqual(report["upgraded_parts"], ["Table"])
         # All 12 leftover back-leg triangles carved out; floor + far wall triangles preserved!
         self.assertEqual(report["carved_shell_faces"], len(leftover_leg))
@@ -735,7 +735,7 @@ class RoomUpgradeTests(unittest.TestCase):
         self.assertEqual(len(out_nodes[0].triangles), len(self.floor_tris) + len(far_wall))
 
     def test_heal_footprint_shadows_lifts_dark_contact_shadow_under_upgraded_part(self):
-        from playlatch.core import room_export, texture_bake
+        from playlatch.core import scene_export, texture_bake
 
         source, selection, tf, _, table = self.canonical_table_fixture()
         # Subdivide the floor around the table center (1.6, 0.7) at z=-0.75 into a grid of triangles
@@ -753,12 +753,12 @@ class RoomUpgradeTests(unittest.TestCase):
                 faces.append([a, a + 1, a + 18])
                 faces.append([a, a + 18, a + 17])
         faces = np.asarray(faces, int)
-        shell_part = room_export.MeshPart("RoomShell", verts, faces, np.tile([0.0, 0.0, 1.0], (len(faces), 1)),
+        shell_part = scene_export.MeshPart("RoomShell", verts, faces, np.tile([0.0, 0.0, 1.0], (len(faces), 1)),
                                           np.full((len(faces), 3), 200, np.uint8))
-        slab = room_upgrade._make_box_local(np.array([1.6, 0.7]), 1.8, 0.9, *np.eye(2), -0.04, 0.0)
+        slab = scene_upgrade._make_box_local(np.array([1.6, 0.7]), 1.8, 0.9, *np.eye(2), -0.04, 0.0)
         s_verts = slab.reshape(-1, 3)
         s_faces = np.arange(len(s_verts)).reshape(-1, 3)
-        tab_part = room_export.MeshPart("Table", s_verts, s_faces, np.tile([0.0, 0.0, 1.0], (len(s_faces), 1)),
+        tab_part = scene_export.MeshPart("Table", s_verts, s_faces, np.tile([0.0, 0.0, 1.0], (len(s_faces), 1)),
                                         np.full((len(s_faces), 3), 200, np.uint8))
         uvs, _ = texture_bake.pack_uv_atlas([shell_part, tab_part], texture_size=256)
         # Paint bright warm floor [200, 190, 175] everywhere, with a dark contact shadow [95, 90, 82]
@@ -771,10 +771,10 @@ class RoomUpgradeTests(unittest.TestCase):
             pts = np.rint(uv_tri * 255).astype(np.int32)
             cv2.fillPoly(atlas, [pts], (95, 90, 82))
         v1 = self.work / "v1_shadowed.glb"
-        room_export.write_mesh(v1, [shell_part, tab_part], tf, atlas_rgb=atlas, uv_per_part=uvs)
+        scene_export.write_mesh(v1, [shell_part, tab_part], tf, atlas_rgb=atlas, uv_per_part=uvs)
 
         v2 = self.work / "v2_delighted.glb"
-        report = room_upgrade.upgrade_room(v1, selection, source, v2, heal_floor=False, heal_shadows=True)
+        report = scene_upgrade.upgrade_room(v1, selection, source, v2, heal_floor=False, heal_shadows=True)
         self.assertEqual(report["upgraded_parts"], ["Table"])
         self.assertGreater(report["healed_shadow_texels"], 100)
         out_doc, out_bin = load_glb(v2)
@@ -799,7 +799,7 @@ class RoomUpgradeTests(unittest.TestCase):
             [[-0.08, -0.08, -1.32], [0.08, 0.08, -1.32], [-0.08, 0.08, -1.32]],
         ], dtype=float)
         shell_local = np.vstack((floor_quad, rim_quad)).reshape(-1, 3)
-        est = room_upgrade._estimate_local_floor(
+        est = scene_upgrade._estimate_local_floor(
             shell_local, np.array([0.0, 0.0]), 0.62, z_low=-1.32, allow_contact=True
         )
         self.assertIsNotNone(est)
@@ -817,7 +817,7 @@ class RoomUpgradeTests(unittest.TestCase):
             [[-0.4, -0.4, -1.18], [0.4, 0.4, -1.18], [-0.4, 0.4, -1.18]],
         ], dtype=float)
         shell_local = np.vstack((floor_quad, table_quad)).reshape(-1, 3)
-        est = room_upgrade._estimate_local_floor(
+        est = scene_upgrade._estimate_local_floor(
             shell_local, np.array([0.0, 0.0]), 0.30, z_low=-1.18, allow_contact=True
         )
         self.assertIsNotNone(est)
@@ -853,7 +853,7 @@ class RoomUpgradeTests(unittest.TestCase):
         dst_doc = dict(asset={"version": "2.0"}, images=[], textures=[], materials=[], bufferViews=[], buffers=[{}])
         dst_bin = bytearray()
         gain = np.array([0.85, 0.78, 0.72], dtype=np.float32)
-        imp = room_upgrade._copy_candidate_materials(
+        imp = scene_upgrade._copy_candidate_materials(
             src_doc, bytes(src_bin), dst_doc, dst_bin, max_texture_size=16, base_color_gain=gain
         )
         mat_idx = imp(0)
@@ -901,9 +901,9 @@ class CapturedPbrUpgradeTests(unittest.TestCase):
         upper[:, 1] = np.percentile(points[:, 1], 90)
         lower = upper - [0, .035, 0]
         rim = np.vstack((upper, lower))
-        top = room_upgrade._orient_outward(rim[ConvexHull(rim).simplices])
+        top = scene_upgrade._orient_outward(rim[ConvexHull(rim).simplices])
         floor = np.percentile(shell.triangles[:, :, 1], 1)
-        support = room_upgrade._make_box_local(center[[0, 2]], .04, .04, *np.eye(2), floor, lower[0, 1])
+        support = scene_upgrade._make_box_local(center[[0, 2]], .04, .04, *np.eye(2), floor, lower[0, 1])
         candidate = _write_pbr_table(work / "pbr-table.glb", top, support[:, ::-1, [0, 2, 1]])
         v2 = work / "v2.glb"
         with redirect_stdout(StringIO()) as output:
@@ -924,7 +924,7 @@ class CapturedPbrUpgradeTests(unittest.TestCase):
         self.assertEqual(_image_bytes(revised, revised_bin, 0), _image_bytes(doc, binary, 0))
         shell_mesh = revised["meshes"][revised["nodes"][shell.index]["mesh"]]
         heal_attr = shell_mesh["primitives"][-1]["attributes"]["COLOR_0"]
-        heal_rgb = room_upgrade._srgb_bytes(glb.array(revised, revised_bin, heal_attr)[0, :3]).tolist()
+        heal_rgb = scene_upgrade._srgb_bytes(glb.array(revised, revised_bin, heal_attr)[0, :3]).tolist()
         winner = next(c for c in part["candidates"] if c["recipe"] == part["selected_recipe"])
         print(f"41069021 v1={result['glb']} v2={revision['glb']} bytes={v2.stat().st_size} "
               f"recipe={part['selected_recipe']} faces={part['v2_faces']} score={winner['score']} "

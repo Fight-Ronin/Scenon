@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from playlatch.checks import check_room_transfer as benchmark
+from playlatch.checks import check_scene_transfer as benchmark
 
 
 ROOT = Path(__file__).resolve().parents[2]
