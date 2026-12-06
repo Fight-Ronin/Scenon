@@ -9,7 +9,7 @@ import unittest
 
 import numpy as np
 
-from playlatch.core import glb
+from scenon.core import glb
 from experimental.iol.iol_contract import (
     IOLReferenceRuntime, build_articulated_glb, export_from_beyond_articulation,
     revolute_lock_cabinet_bundle, toaster_cycle_bundle, validate_iol_bundle,
@@ -388,7 +388,7 @@ class AssetTests(unittest.TestCase):
         self.assertEqual(doc["scenes"][doc["scene"]]["nodes"], [0])
         self.assertEqual(doc["asset"]["version"], "2.0")
         self.assertEqual(root["name"], "Cabinet")
-        self.assertEqual(root["extras"], dict(part_id="Cabinet", physics_mode="articulated", playlatch_iol=b))
+        self.assertEqual(root["extras"], dict(part_id="Cabinet", physics_mode="articulated", scenon_iol=b))
         self.assertEqual(root["matrix"], transform.T.ravel().tolist())
         self.assertEqual((root["children"], base["children"], door["children"]), ([3], [1], [2]))
         self.assertEqual((door["translation"], lock["translation"]), ([1, 3, 5], [0.5, 0, 0]))

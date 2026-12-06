@@ -1,4 +1,4 @@
-"""Package exported PlayLatch Godot rooms into lightweight WebGL GLBs + calibrated routes."""
+"""Package exported Scenon Godot rooms into lightweight WebGL GLBs + calibrated routes."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,7 @@ import re
 import numpy as np
 from PIL import Image
 
-from playlatch.core import glb
+from scenon.core import glb
 
 
 def _parse_route_tres(route_path: Path) -> dict:
@@ -136,7 +136,7 @@ def package_room(room_dir: Path, out_assets: Path, slug: str, label: str, subtit
     glb_m = re.search(r'path="(room-[0-9a-f]+\.glb)"', layout)
     route_m = re.search(r'path="(route-[0-9a-f]+\.tres)"', layout)
     if not glb_m or not route_m:
-        raise ValueError(f"Expected PlayLatch layout.tscn in {gen}")
+        raise ValueError(f"Expected Scenon layout.tscn in {gen}")
     glb_stats = _repack_glb_for_web(gen / glb_m.group(1), out_assets / f"{slug}.glb", jpeg_quality=jpeg_quality)
     route = _parse_route_tres(gen / route_m.group(1))
     # Subsample long routes cleanly to <= 75 smooth keyframes for lightweight JSON
@@ -158,10 +158,10 @@ def package_room(room_dir: Path, out_assets: Path, slug: str, label: str, subtit
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build lightweight PlayLatch Web Demo assets.")
+    parser = argparse.ArgumentParser(description="Build lightweight Scenon Web Demo assets.")
     parser.add_argument("--out", type=Path, default=Path("docs/demo/assets"))
-    parser.add_argument("--replica-room", type=Path, default=Path("/tmp/playlatch-pbr-demo/replica-room0"))
-    parser.add_argument("--arkit-room", type=Path, default=Path("/tmp/playlatch-pbr-demo/arkit-41069021"))
+    parser.add_argument("--replica-room", type=Path, default=Path("/tmp/scenon-pbr-demo/replica-room0"))
+    parser.add_argument("--arkit-room", type=Path, default=Path("/tmp/scenon-pbr-demo/arkit-41069021"))
     args = parser.parse_args()
 
     scenes = []
@@ -190,7 +190,7 @@ def main() -> None:
             )
         )
     if not scenes:
-        raise SystemExit("No exported PlayLatch rooms found to package.")
+        raise SystemExit("No exported Scenon rooms found to package.")
 
     manifest = args.out / "scenes.json"
     manifest.write_text(json.dumps(dict(scenes=scenes), indent=2) + "\n", encoding="utf-8")

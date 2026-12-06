@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PlayLatch · Interactive 3D Room Demo</title>
+  <title>Scenon · Interactive 3D Room Demo</title>
   <style>
     :root {
       --bg: #0f141c;
@@ -132,15 +132,15 @@
 
   <div id="loading">
     <div class="spinner"></div>
-    <div id="loadingText" style="font-size:13px; color:#cbd5e1;">Loading PlayLatch PBR Room…</div>
+    <div id="loadingText" style="font-size:13px; color:#cbd5e1;">Loading Scenon PBR Room…</div>
   </div>
 
   <div class="hud hud-top-left">
     <div class="card">
       <div class="brand">
-        <h1>PlayLatch</h1>
+        <h1>Scenon</h1>
         <span class="badge">Live WebGL2 PBR</span>
-        <a class="repo-link" href="https://github.com/Fight-Ronin/ReSTIR-GS" target="_blank" rel="noopener">GitHub ↗</a>
+        <a class="repo-link" href="https://github.com/Fight-Ronin/Scenon" target="_blank" rel="noopener">GitHub ↗</a>
       </div>
       <p class="sub" id="sceneSubtitle">Real-world RGB-D / video captures → editable PBR 3D rooms.</p>
       <div class="row" id="sceneButtons"></div>
@@ -243,8 +243,8 @@
     fillLight.position.set(-4.0, 3.0, -3.0);
     scene.add(fillLight);
 
-    // Custom PlayLatch 4-style Post-Processing ShaderPass
-    const PlayLatchStyleShader = {
+    // Custom Scenon 4-style Post-Processing ShaderPass
+    const ScenonStyleShader = {
       uniforms: {
         tDiffuse: { value: null },
         uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
@@ -350,7 +350,7 @@
 
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    const stylePass = new ShaderPass(PlayLatchStyleShader);
+    const stylePass = new ShaderPass(ScenonStyleShader);
     composer.addPass(stylePass);
     composer.addPass(new OutputPass());
 

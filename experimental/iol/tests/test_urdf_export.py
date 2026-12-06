@@ -15,9 +15,9 @@ from scipy.spatial.transform import Rotation
 from experimental.iol.iol_contract import toaster_cycle_bundle, validate_iol_bundle
 from experimental.iol.tests.test_iol_godot import IOL_GODOT, godot_project
 from experimental.iol.urdf_export import import_urdf_to_glb
-from playlatch.core import glb
+from scenon.core import glb
 
-ASSETS = Path(__file__).resolve().parents[3] / "outputs/playlatch/urdf-assets"
+ASSETS = Path(__file__).resolve().parents[3] / "outputs/scenon/urdf-assets"
 
 
 def visual(shape, xyz="0 0 0", rpy="0 0 0"):
@@ -90,7 +90,7 @@ func run():
     root.add_child(room)
     await physics_frame
     await physics_frame
-    var rt = room.find_child("PlayLatchIOLRuntime", true, false)
+    var rt = room.find_child("ScenonIOLRuntime", true, false)
     assert(rt != null)
     rt.set_physics_process(false)
     var dt := 1.0 / 60.0
@@ -100,7 +100,7 @@ func run():
         var center: Vector3 = mesh.to_global(mesh.get_aabb().get_center())
         var ray := PhysicsRayQueryParameters3D.create(center + Vector3.FORWARD * 0.15, center)
         var hit = room.get_world_3d().direct_space_state.intersect_ray(ray)
-        assert(hit.collider.get_meta("playlatch_mesh") == mesh)
+        assert(hit.collider.get_meta("scenon_mesh") == mesh)
         assert(hit.collider.get_meta("iol_joint") == "door_hinge")
         assert(is_zero_approx(rt.step_iol(dt, {"door_hinge": 0.6}).q.door_hinge))
         rt.step_iol(dt, {"lock_lever_joint": 1.4})
@@ -150,7 +150,7 @@ class URDFTests(unittest.TestCase):
         self.assertNotIn("world", nodes)
         self.assertEqual(nodes["base_link"]["translation"], [0, 2, 0])
         self.assertEqual(root["extras"]["physics_mode"], "articulated")
-        bundle = validate_iol_bundle(root["extras"]["playlatch_iol"])
+        bundle = validate_iol_bundle(root["extras"]["scenon_iol"])
         door, lock = bundle["joints"]
         self.assertEqual(door["node"], "door")
         self.assertEqual(lock["node"], "lock_lever")
@@ -186,7 +186,7 @@ class URDFTests(unittest.TestCase):
         doc, binary = glb.load_glb(self.output)
         root = doc["nodes"][0]
         self.assertEqual(root["scale"], [.25]*3)
-        bundle = validate_iol_bundle(root["extras"]["playlatch_iol"])
+        bundle = validate_iol_bundle(root["extras"]["scenon_iol"])
         self.assertIsNone(bundle["controller"])
         self.assertEqual(len(bundle["joints"]), 5)
         self.assertEqual(bundle["joints"][-1]["axis"], [0, 0, -1])
@@ -223,7 +223,7 @@ class URDFTests(unittest.TestCase):
                         "--iol-json", source, "--up-axis", "y", "--name", "YUp"], check=True, capture_output=True)
         root = glb.load_glb(self.output)[0]["nodes"][0]
         self.assertEqual(root["extras"]["part_id"], "YUp")
-        self.assertEqual(root["extras"]["playlatch_iol"]["joints"][0]["axis"], [0, 1, 0])
+        self.assertEqual(root["extras"]["scenon_iol"]["joints"][0]["axis"], [0, 1, 0])
 
     def test_continuous_joint_under_composed_fixed_frames(self):
         path = self.folder / "turntable.urdf"
@@ -239,7 +239,7 @@ class URDFTests(unittest.TestCase):
         self.assertEqual(rotor["children"], [2])
         self.assertEqual(mesh["extras"]["iol_joint"], "spin")
         np.testing.assert_allclose(rotor["translation"], [2, 4, 4])
-        spin, = root["extras"]["playlatch_iol"]["joints"]
+        spin, = root["extras"]["scenon_iol"]["joints"]
         self.assertEqual(spin["node"], rotor["name"])
         self.assertEqual(spin["type"], "revolute")
         self.assertEqual(spin["axis"], [0, 0, 1])

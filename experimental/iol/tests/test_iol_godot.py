@@ -12,8 +12,8 @@ import unittest
 
 import numpy as np
 
-from playlatch.core import glb
-from playlatch.tests.test_dynamic_physics import BUNDLED, COMMON, LAYOUT, TEMPLATE
+from scenon.core import glb
+from scenon.tests.test_dynamic_physics import BUNDLED, COMMON, LAYOUT, TEMPLATE
 
 
 IOL_GODOT = Path(__file__).resolve().parents[1] / "godot"
@@ -104,7 +104,7 @@ def projection_fixture(controller):
 def write_room(path, spec, appliance):
     doc = dict(asset={"version": "2.0"}, scene=0, scenes=[{"nodes": [0]}],
                nodes=[dict(name="RoomGeometry", children=[1]), dict(name=appliance, children=[],
-                      extras=dict(physics_mode="articulated", part_id=appliance, playlatch_iol=spec))],
+                      extras=dict(physics_mode="articulated", part_id=appliance, scenon_iol=spec))],
                meshes=[], buffers=[{}], bufferViews=[], accessors=[])
     binary = bytearray()
     corners = np.array(list(product((-.5, .5), repeat=3)))
@@ -163,7 +163,7 @@ func run():
     var room = load("res://room.tscn").instantiate()
     root.add_child(room)
     var cabinet = room.get_node("RoomGeometry/LockCabinet")
-    var rt = cabinet.get_node("PlayLatchIOLRuntime")
+    var rt = cabinet.get_node("ScenonIOLRuntime")
     var door = cabinet.get_node("DoorLink")
     var lock = cabinet.get_node("LockLeverLink")
     var trigger = door.get_node("Trigger")
@@ -172,14 +172,14 @@ func run():
     var body = door.find_children("*", "AnimatableBody3D", false, false)[0]
     room._ready()
     room._ready()
-    assert(cabinet.find_children("PlayLatchIOLRuntime*", "", true, false) == [rt])
-    assert(get_nodes_in_group("playlatch_iol_joint").size() == 2)
+    assert(cabinet.find_children("ScenonIOLRuntime*", "", true, false) == [rt])
+    assert(get_nodes_in_group("scenon_iol_joint").size() == 2)
     assert(body.sync_to_physics and body.get_meta("iol_runtime") == rt)
-    assert(body.get_meta("playlatch_mesh") == door and body.get_meta("iol_joint") == "door_hinge")
+    assert(body.get_meta("scenon_mesh") == door and body.get_meta("iol_joint") == "door_hinge")
     assert(body.get_meta("part_id") == "LockCabinet" and body.get_child(0).shape is ConvexPolygonShape3D)
     var box_shape = lock.find_children("*", "CollisionShape3D", true, false)[0].shape
     assert(box_shape is BoxShape3D and box_shape.size.z >= 0.03999)
-    assert(get_nodes_in_group("playlatch_collider").size() == 2 and static_collider(cabinet.get_node("Base")))
+    assert(get_nodes_in_group("scenon_collider").size() == 2 and static_collider(cabinet.get_node("Base")))
     assert(room.make_dynamic(door) == null and room.make_dynamic(cabinet.get_node("Base")) == null)
     await step(2)
     assert(sense(room, sensor_rest) == trigger and rt.is_joint_frozen("door_hinge"))
@@ -219,12 +219,12 @@ const KNOB := "knob_joint_0"
 func run():
     var room = load("res://room.tscn").instantiate()
     root.add_child(room)
-    var rt = room.get_node("RoomGeometry/Toaster/PlayLatchIOLRuntime")
+    var rt = room.get_node("RoomGeometry/Toaster/ScenonIOLRuntime")
     var cube = room.get_node("RoomGeometry/ToastCube")
-    var body = cube.get_meta("playlatch_dynamic_body")
+    var body = cube.get_meta("scenon_dynamic_body")
     room._ready()
-    assert(body is RigidBody3D and get_nodes_in_group("playlatch_dynamic_body") == [body])
-    assert(get_nodes_in_group("playlatch_iol_joint").size() == 5)
+    assert(body is RigidBody3D and get_nodes_in_group("scenon_dynamic_body") == [body])
+    assert(get_nodes_in_group("scenon_iol_joint").size() == 5)
     var start_y: float = cube.global_position.y
     await step(1)
     rt.propose_joint_target(LEVER, 0.42)
@@ -293,7 +293,7 @@ func run():
     var review = load("res://review.tscn").instantiate()
     root.add_child(review)
     var cabinet = review.get_node("Room/RoomGeometry/LockCabinet")
-    var rt = cabinet.get_node("PlayLatchIOLRuntime")
+    var rt = cabinet.get_node("ScenonIOLRuntime")
     var door = cabinet.get_node("DoorLink")
     var lock = cabinet.get_node("LockLeverLink")
     var hud = review.get_node("HUD/Target")
@@ -352,7 +352,7 @@ PROJECTION = '''
 func run():
     var room = load("res://room.tscn").instantiate()
     root.add_child(room)
-    var rt = room.get_node("RoomGeometry/Toaster/PlayLatchIOLRuntime")
+    var rt = room.get_node("RoomGeometry/Toaster/ScenonIOLRuntime")
     rt.set_physics_process(false)
     var link = rt.get_parent().get_node("LeverLink")
     var pivot := Vector3(0, 0.1, 0.2)
@@ -410,7 +410,7 @@ def godot_project(test, project_config):
         if requested:
             test.fail(f"Missing requested GODOT executable: {requested}")
         test.skipTest("Godot unavailable")
-    game = Path(test.enterContext(TemporaryDirectory(prefix="playlatch-iol-")))
+    game = Path(test.enterContext(TemporaryDirectory(prefix="scenon-iol-")))
     home = game / ".home"
     editor_dir = home / "Library/Application Support/Godot"
     editor_dir.mkdir(parents=True)
@@ -449,7 +449,7 @@ class GodotIOLTests(unittest.TestCase):
         shutil.copyfile(IOL_GODOT / "iol_runtime.gd", game / runtime_location)
         layout = LAYOUT.replace("../room_collision.gd", "room_collision.gd")
         if runtime_location.endswith("versioned.gd"):
-            layout += 'metadata/playlatch_iol_runtime = "iol-versioned.gd"\n'
+            layout += 'metadata/scenon_iol_runtime = "iol-versioned.gd"\n'
         (gen / "layout.tscn").write_text(layout)
         wrapper = '[gd_scene format=3]\n[ext_resource type="PackedScene" path="generated/layout.tscn" id="layout"]\n'
         (game / "room.tscn").write_text(wrapper + (TRIGGER if appliance == "LockCabinet" else

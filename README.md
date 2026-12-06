@@ -1,27 +1,27 @@
-# PlayLatch
+# Scenon
 
 **Turn real-world RGB-D captures or pure phone RGB videos into playable, physically interactive, non-destructively editable Godot 4 scenes.**
 
-[![PlayLatch CI](https://github.com/Fight-Ronin/ReSTIR-GS/actions/workflows/ci.yml/badge.svg)](https://github.com/Fight-Ronin/ReSTIR-GS/actions/workflows/ci.yml)
-[![Live 3D Web Demo](https://img.shields.io/badge/Live_3D_Demo-WebGL2_PBR-38bdf8?logo=webgl)](https://fight-ronin.github.io/ReSTIR-GS/)
+[![Scenon CI](https://github.com/Fight-Ronin/Scenon/actions/workflows/ci.yml/badge.svg)](https://github.com/Fight-Ronin/Scenon/actions/workflows/ci.yml)
+[![Live 3D Web Demo](https://img.shields.io/badge/Live_3D_Demo-WebGL2_PBR-38bdf8?logo=webgl)](https://fight-ronin.github.io/Scenon/)
 
-> **Try it in your browser (zero install):** Open the [Live WebGL2 PBR Demo](https://fight-ronin.github.io/ReSTIR-GS/) (or run `python3 -m http.server -d docs/demo 8765` locally) to explore Replica `room0` (2048² HD PBR) & ARKit `41069021`, inspect baked **Voxel AO / Roughness / Normal** maps live, switch **1–4 real-time art styles**, and **toss / re-finish** editable furniture parts.
+> **Try it in your browser (zero install):** Open the [Live WebGL2 PBR Demo](https://fight-ronin.github.io/Scenon/) (or run `python3 -m http.server -d docs/demo 8765` locally) to explore Replica `room0` (2048² HD PBR) & ARKit `41069021`, inspect baked **Voxel AO / Roughness / Normal** maps live, switch **1–4 real-time art styles**, and **toss / re-finish** editable furniture parts.
 
-Traditional 3D scan-to-engine workflows break the moment you clean up geometry: re-exporting a room after decimation, part renaming, splitting, or AI assetization silently wipes out authored materials, scripts, `Area3D` gameplay triggers, and physics setups. **PlayLatch** couples a **100% scene-agnostic metric core** with calibrated multi-view texture & PBR baking, `RemoteTransform3D`-driven `RigidBody3D` physics props, and **source-backed cross-topology edit transfer** so your authored Godot scene survives every geometry revision cleanly.
+Traditional 3D scan-to-engine workflows break the moment you clean up geometry: re-exporting a room after decimation, part renaming, splitting, or AI assetization silently wipes out authored materials, scripts, `Area3D` gameplay triggers, and physics setups. **Scenon** couples a **100% scene-agnostic metric core** with calibrated multi-view texture & PBR baking, `RemoteTransform3D`-driven `RigidBody3D` physics props, and **source-backed cross-topology edit transfer** so your authored Godot scene survives every geometry revision cleanly.
 
 ---
 
 ## Visual Showcase (Real Godot 4.7.2 Metal 4.0 Forward+ Renders)
 
 ### Live Walkthrough & Real-Time `1–4` Style Switching (Closed Envelope + 2048² HD PBR)
-Real-time Metal 4.0 playback on a 29k-triangle PlayLatch room (`--complete-holes --envelope-planes --textured --pbr-maps --exposure-align --inpaint-unbaked`):
+Real-time Metal 4.0 playback on a 29k-triangle Scenon room (`--complete-holes --envelope-planes --textured --pbr-maps --exposure-align --inpaint-unbaked`):
 
-![PlayLatch Live Walkthrough and 4 Styles Teaser](docs/showcase/playlatch_teaser.webp)
+![Scenon Live Walkthrough and 4 Styles Teaser](docs/showcase/scenon_teaser.webp)
 
 ### Live Multi-Style Rendering on a 29k-Tri Playable Room (2048² HD Atlas + Baked PBR)
 Press **`1`–`4`** live during route playback, free camera, or first-person Walk without altering authored materials, colliders, or gameplay triggers:
 
-![PlayLatch 4 Live Styles on Replica room0](docs/showcase/replica_4styles_grid.jpg)
+![Scenon 4 Live Styles on Replica room0](docs/showcase/replica_4styles_grid.jpg)
 
 ### Raw Vertex-Color Scan vs. Texture Bake 2.0 + Baked PBR Maps (`--pbr-maps`)
 Calibrated multi-view exposure-aligned photography + voxel-cone geometric Ambient Occlusion, micro-detail dielectric Roughness, and chart-masked tangent-space Normal maps (`1.20 s` CPU bake at 2048²):
@@ -31,7 +31,7 @@ Calibrated multi-view exposure-aligned photography + voxel-cone geometric Ambien
 ### Walk-Mode Dynamic `RigidBody3D` Physics Props (`G` Grab/Drop · `T` Toss)
 Every solid non-shell part can be marked `"physics_mode": "dynamic"` in `selection.json` or promoted on-the-fly in Walk mode. Sibling `RigidBody3D` bodies drive `MeshInstance3D` via `RemoteTransform3D` so SceneTree paths, authored `material_override` finishes, and attached `Area3D` triggers stay intact and move with the prop:
 
-![PlayLatch Dynamic RigidBody3D Grab and Toss in ARKit 41069021](docs/showcase/arkit_dynamic_physics.jpg)
+![Scenon Dynamic RigidBody3D Grab and Toss in ARKit 41069021](docs/showcase/arkit_dynamic_physics.jpg)
 
 ---
 
@@ -48,41 +48,41 @@ Every solid non-shell part can be marked `"physics_mode": "dynamic"` in `selecti
 ## Quickstart
 
 ```sh
-# 1. Install PlayLatch (core + reconstruction + pure-RGB video extras)
+# 1. Install Scenon (core + reconstruction + pure-RGB video extras)
 pip install -e ".[all]"
 
 # 2. Check Python dependencies, cached depth model, Godot, and Blender
-python -m playlatch doctor
+python -m scenon doctor
 ```
 
 ### From a Pure-RGB Phone Video (No LiDAR or GPU Required)
 ```sh
 work=$(mktemp -d)
-python -m playlatch ingest-video /path/to/scene.mp4 "$work/capture" --max-frames 48 --scene-height-m 2.6 --level-from-depth
-python -m playlatch freeze "$work/capture" "$work/frozen" --complete-holes --complete-planes --smooth 4
-python -m playlatch export "$work/frozen" "$work/capture" "$work/scene" \
+python -m scenon ingest-video /path/to/scene.mp4 "$work/capture" --max-frames 48 --scene-height-m 2.6 --level-from-depth
+python -m scenon freeze "$work/capture" "$work/frozen" --complete-holes --complete-planes --smooth 4
+python -m scenon export "$work/frozen" "$work/capture" "$work/scene" \
     --textured --pbr-maps --exposure-align --inpaint-unbaked --texture-size 2048
-python -m playlatch open "$work/scene"
+python -m scenon open "$work/scene"
 ```
 
 ### From an RGB-D Capture (ARKitScenes / TUM / Polycam / `transforms.json`)
 ```sh
-python -m playlatch freeze "$raw" "$work/frozen" --complete-holes --complete-planes --smooth 4
-python -m playlatch pick "$work/frozen" "$raw" "$work/selection.json"
-python -m playlatch export "$work/frozen" "$raw" "$work/scene" \
+python -m scenon freeze "$raw" "$work/frozen" --complete-holes --complete-planes --smooth 4
+python -m scenon pick "$work/frozen" "$raw" "$work/selection.json"
+python -m scenon export "$work/frozen" "$raw" "$work/scene" \
     --selection "$work/selection.json" --repair --textured --pbr-maps --exposure-align --inpaint-unbaked
-python -m playlatch open "$work/scene"
+python -m scenon open "$work/scene"
 ```
 
 > Legacy `*-room` subcommands (e.g. `export-room`, `pick-room`, `open-room`, `assetize-room`) and `--room-height-m` remain supported as backward-compatible aliases.
 
-See the complete CLI guide in [playlatch/README.md](playlatch/README.md) and Godot controls / embedding instructions in [playlatch/templates/godot_scene/README.md](playlatch/templates/godot_scene/README.md).
+See the complete CLI guide in [scenon/README.md](scenon/README.md) and Godot controls / embedding instructions in [scenon/templates/godot_scene/README.md](scenon/templates/godot_scene/README.md).
 
 ---
 
 ## Verified Cross-Modal Benchmarks
 
-Measured end-to-end on real captures with cold Godot 4.7.2 imports and Blender 5.3.0 topology edits (full reproducible report in [docs/baselines/playlatch_cross_modal_benchmark.md](docs/baselines/playlatch_cross_modal_benchmark.md)):
+Measured end-to-end on real captures with cold Godot 4.7.2 imports and Blender 5.3.0 topology edits (full reproducible report in [docs/baselines/scenon_cross_modal_benchmark.md](docs/baselines/scenon_cross_modal_benchmark.md)):
 
 | Benchmark | Measured Result |
 | --- | --- |
@@ -98,23 +98,23 @@ Measured end-to-end on real captures with cold Godot 4.7.2 imports and Blender 5
 
 | Path | Contents |
 | --- | --- |
-| [playlatch/core](playlatch/core/) | 100% scene-agnostic reconstruction, UV/PBR baking, `scene_export`, `scene_upgrade` verifier & `scene_transfer` matching |
-| [playlatch/adapters](playlatch/adapters/) | ARKitScenes, TUM RGB-D, Polycam / `transforms.json`, and pure-RGB video ingest |
-| [playlatch/frontends](playlatch/frontends/) | Multi-view auto-selection, `scene_audit` / `scene_plan` / `build_scene`, candidate providers (local/HTTP/Fal/Tripo/Meshy), closed-loop `assetize`, and `render-qa` |
-| [playlatch/templates/godot_scene](playlatch/templates/godot_scene/) | In-package Godot 4 scene template, dynamic `RigidBody3D` collision, Walk review, 4-style shaders & EditorPlugin |
+| [scenon/core](scenon/core/) | 100% scene-agnostic reconstruction, UV/PBR baking, `scene_export`, `scene_upgrade` verifier & `scene_transfer` matching |
+| [scenon/adapters](scenon/adapters/) | ARKitScenes, TUM RGB-D, Polycam / `transforms.json`, and pure-RGB video ingest |
+| [scenon/frontends](scenon/frontends/) | Multi-view auto-selection, `scene_audit` / `scene_plan` / `build_scene`, candidate providers (local/HTTP/Fal/Tripo/Meshy), closed-loop `assetize`, and `render-qa` |
+| [scenon/templates/godot_scene](scenon/templates/godot_scene/) | In-package Godot 4 scene template, dynamic `RigidBody3D` collision, Walk review, 4-style shaders & EditorPlugin |
 | [examples/blender_addon](examples/blender_addon/) | Single-file Blender 4.x / 5.3 round-trip bridge add-on |
-| [playlatch/checks](playlatch/checks/) | Smoke runner, cross-modal benchmark suite, and Blender/Godot transfer verifier |
-| [playlatch/tests](playlatch/tests/README.md) | Unit, adapter, PBR, dynamic physics, revision, and GPU style regression tests |
+| [scenon/checks](scenon/checks/) | Smoke runner, cross-modal benchmark suite, and Blender/Godot transfer verifier |
+| [scenon/tests](scenon/tests/README.md) | Unit, adapter, PBR, dynamic physics, revision, and GPU style regression tests |
 | [docs](docs/README.md) | Architecture plans, cross-modal benchmark report, and showcase gallery |
 
-Local captures and frozen outputs live under `outputs/playlatch/`; local engine builds live under `outputs/tools/` (both gitignored).
+Local captures and frozen outputs live under `outputs/scenon/`; local engine builds live under `outputs/tools/` (both gitignored).
 
 ---
 
 ## ReSTIR-GS Archive
 
-The annotated tag `archive/restir-gs` points to the published ReSTIR-GS renderer at `e43b80d`. [Browse the archived source](https://github.com/Fight-Ronin/ReSTIR-GS/tree/e43b80d9d13d1b513b3ee099a4c743ffc3b7eacb), or open it beside this checkout:
+The legacy ReSTIR-GS renderer (previous `main` at `e43b80d`) is permanently archived on branch [`legacy/restir-gs`](https://github.com/Fight-Ronin/Scenon/tree/legacy/restir-gs) and annotated tag `archive/restir-gs`. Open it beside this checkout:
 
 ```sh
-git worktree add --detach ../ReSTIR-GS-legacy e43b80d9d13d1b513b3ee099a4c743ffc3b7eacb
+git worktree add --detach ../ReSTIR-GS-legacy legacy/restir-gs
 ```

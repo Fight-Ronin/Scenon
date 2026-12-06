@@ -28,7 +28,7 @@ var promoted_parts := {}
 
 func _ready() -> void:
     for part: MeshInstance3D in $Room.find_children("*", "MeshInstance3D", true, false):
-        if part.get_meta("playlatch_visual_only", false):
+        if part.get_meta("scenon_visual_only", false):
             visual_faces[part] = part.mesh.get_faces()
     seek(0)
 
@@ -90,8 +90,8 @@ func start_walk() -> void:
 func restore_part() -> void:
     if moved_part:
         moved_part.transform = saved_transform
-        if moved_part.has_meta("playlatch_dynamic_body"):
-            var body: RigidBody3D = moved_part.get_meta("playlatch_dynamic_body")
+        if moved_part.has_meta("scenon_dynamic_body"):
+            var body: RigidBody3D = moved_part.get_meta("scenon_dynamic_body")
             body.transform = saved_transform
             body.freeze = false
         moved_part = null
@@ -100,7 +100,7 @@ func restore_part() -> void:
 func stop_walk() -> void:
     restore_part()
     restore_dynamic_parts()
-    for runtime in $Room.find_children("PlayLatchIOLRuntime", "", true, false):
+    for runtime in $Room.find_children("ScenonIOLRuntime", "", true, false):
         runtime.reset_iol()
     wheel_steps = 0.0
     walking = false
@@ -125,9 +125,9 @@ func _collision_controller(part: MeshInstance3D) -> Node:
 
 
 func _is_editable_part(part: MeshInstance3D) -> bool:
-    return (is_instance_valid(part) and not part.get_meta("playlatch_visual_only", false)
-        and not part.get_meta("playlatch_pending", false) and not part.get_meta("playlatch_blocked", false)
-        and not part.get_meta("playlatch_articulated", false)
+    return (is_instance_valid(part) and not part.get_meta("scenon_visual_only", false)
+        and not part.get_meta("scenon_pending", false) and not part.get_meta("scenon_blocked", false)
+        and not part.get_meta("scenon_articulated", false)
         and str(part.get_meta("part_id", part.name)) != "RoomShell")
 
 
@@ -136,8 +136,8 @@ func _ensure_dynamic(part: MeshInstance3D) -> RigidBody3D:
     if not ctrl:
         return null
     var original := saved_transform if part == moved_part else part.transform
-    var already_dynamic := (part.has_meta("playlatch_dynamic_body")
-        and is_instance_valid(part.get_meta("playlatch_dynamic_body")))
+    var already_dynamic := (part.has_meta("scenon_dynamic_body")
+        and is_instance_valid(part.get_meta("scenon_dynamic_body")))
     var body: RigidBody3D = ctrl.make_dynamic(part)
     if body:
         if not promoted_parts.has(part):
@@ -162,7 +162,7 @@ func grab_or_drop_aimed() -> bool:
         return false
     held_part = part
     held_body = body
-    var radius: float = part.get_meta("playlatch_radius", 0.3)
+    var radius: float = part.get_meta("scenon_radius", 0.3)
     held_distance = clampf(radius + 0.75, 1.1, 2.4)
     body.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
     body.freeze = true
@@ -203,7 +203,7 @@ func restore_dynamic_parts() -> void:
         if entry.was_static:
             _collision_controller(part).restore_static(part, entry.transform)
         else:
-            var body: RigidBody3D = part.get_meta("playlatch_dynamic_body")
+            var body: RigidBody3D = part.get_meta("scenon_dynamic_body")
             body.transform = entry.transform
             body.linear_velocity = Vector3.ZERO
             body.angular_velocity = Vector3.ZERO
@@ -212,7 +212,7 @@ func restore_dynamic_parts() -> void:
 
 
 func _update_held_body() -> void:
-    var local_center: Vector3 = held_part.get_meta("playlatch_local_center", Vector3.ZERO)
+    var local_center: Vector3 = held_part.get_meta("scenon_local_center", Vector3.ZERO)
     var target_center := camera.global_position - camera.global_basis.z.normalized() * held_distance
     held_body.global_position = target_center - held_body.global_basis * local_center
 
@@ -246,10 +246,10 @@ func _pick_part(hit: Dictionary) -> MeshInstance3D:
     var nearest := start.distance_squared_to(end)
     if not hit.is_empty():
         nearest = start.distance_squared_to(hit.position)
-        if hit.collider.is_in_group("playlatch_collider"):
+        if hit.collider.is_in_group("scenon_collider"):
             target = hit.collider.get_parent()
-        elif hit.collider.is_in_group("playlatch_dynamic_body") or hit.collider.is_in_group("playlatch_iol_joint"):
-            target = hit.collider.get_meta("playlatch_mesh", null)
+        elif hit.collider.is_in_group("scenon_dynamic_body") or hit.collider.is_in_group("scenon_iol_joint"):
+            target = hit.collider.get_meta("scenon_mesh", null)
     # Visual patches have no physics shape. Test their rendered triangles only
     # in mesh coordinates and keep hits in front of the nearest solid.
     for part: MeshInstance3D in visual_faces:
@@ -269,9 +269,9 @@ func _pick_part(hit: Dictionary) -> MeshInstance3D:
 
 
 func _iol_hit(hit: Dictionary, part: MeshInstance3D) -> Dictionary:
-    if hit.is_empty() or not hit.collider.is_in_group("playlatch_iol_joint"):
+    if hit.is_empty() or not hit.collider.is_in_group("scenon_iol_joint"):
         return {}
-    if part != hit.collider.get_meta("playlatch_mesh"):
+    if part != hit.collider.get_meta("scenon_mesh"):
         return {}
     return {"part": part, "runtime": hit.collider.get_meta("iol_runtime"),
         "joint": hit.collider.get_meta("iol_joint")}
@@ -330,11 +330,11 @@ func inspect_target(forward: Vector3) -> void:
     var editable := _is_editable_part(part)
     if part:
         caption = str(part.get_meta("part_id"))
-        if part.get_meta("playlatch_visual_only", false):
+        if part.get_meta("scenon_visual_only", false):
             caption += "  [visual-only]"
-        elif part.get_meta("playlatch_pending", false):
+        elif part.get_meta("scenon_pending", false):
             caption += "  [awaiting confirmation]"
-        elif part.get_meta("playlatch_blocked", false):
+        elif part.get_meta("scenon_blocked", false):
             caption += "  [blocked]"
     if edit_pending:
         edit_pending = false
@@ -343,8 +343,8 @@ func inspect_target(forward: Vector3) -> void:
         elif editable:
             moved_part = part
             saved_transform = part.transform
-            if part.has_meta("playlatch_dynamic_body"):
-                var body: RigidBody3D = part.get_meta("playlatch_dynamic_body")
+            if part.has_meta("scenon_dynamic_body"):
+                var body: RigidBody3D = part.get_meta("scenon_dynamic_body")
                 body.freeze = true
                 body.global_position += forward * 1.5
             else:

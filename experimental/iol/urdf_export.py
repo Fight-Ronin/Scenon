@@ -14,7 +14,7 @@ from PIL import Image
 import trimesh
 from scipy.spatial.transform import Rotation
 
-from playlatch.core import glb
+from scenon.core import glb
 from .iol_contract import revolute_lock_cabinet_bundle, toaster_cycle_bundle, validate_iol_bundle
 
 
@@ -274,7 +274,7 @@ def import_urdf_to_glb(urdf_path, output_glb, *, iol_bundle=None, iol_preset=Non
     asset = _Asset()
     root = asset.node(name, None, np.eye(4))
     doc = asset.doc
-    doc["nodes"][root]["extras"] = dict(part_id=name, physics_mode="articulated", playlatch_iol=bundle)
+    doc["nodes"][root]["extras"] = dict(part_id=name, physics_mode="articulated", scenon_iol=bundle)
     visited = set()
     reserved = set(links) | {name}
 

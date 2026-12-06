@@ -11,7 +11,7 @@ class PendingTranslation extends Node3D:
     func _notification(what: int) -> void:
         if what == NOTIFICATION_TRANSFORM_CHANGED and is_inside_tree():
             var part := get_parent_node_3d()
-            if not part.get_meta("playlatch_pending", false):
+            if not part.get_meta("scenon_pending", false):
                 if is_instance_valid(body):
                     body.global_position = part.global_position
                 set_notify_transform(false)
@@ -59,8 +59,8 @@ func _runtime_script() -> Script:
     var script_dir := (get_script() as Script).resource_path.get_base_dir()
     var paths: Array[String] = []
     for node in [self, get_parent()]:
-        if node and node.has_meta("playlatch_iol_runtime"):
-            paths.append(script_dir.path_join(node.get_meta("playlatch_iol_runtime")))
+        if node and node.has_meta("scenon_iol_runtime"):
+            paths.append(script_dir.path_join(node.get_meta("scenon_iol_runtime")))
     paths.append(script_dir.path_join("iol_runtime.gd"))
     paths.append(script_dir.get_base_dir().path_join("iol_runtime.gd"))
     for path in paths:
@@ -71,25 +71,25 @@ func _runtime_script() -> Script:
 
 
 func _setup_articulated(root: Node3D, extras: Dictionary) -> void:
-    var runtime = root.get_node_or_null("PlayLatchIOLRuntime")
+    var runtime = root.get_node_or_null("ScenonIOLRuntime")
     if not runtime:
         var script := _runtime_script()
         if not script:
             return
         runtime = script.new()
-        runtime.name = "PlayLatchIOLRuntime"
+        runtime.name = "ScenonIOLRuntime"
         root.add_child(runtime)
-        runtime.setup(root, extras.playlatch_iol)
+        runtime.setup(root, extras.scenon_iol)
     var subtree := root.find_children("*", "", true, false)
     subtree.append(root)
     for node in subtree:
-        node.set_meta("playlatch_articulated", true)
+        node.set_meta("scenon_articulated", true)
         if node is MeshInstance3D:
             node.set_meta("iol_runtime", runtime)
 
 
 func _add_joint_body(part: MeshInstance3D, joint: String, part_id: String) -> void:
-    if part.get_children().any(func(child): return child.is_in_group("playlatch_iol_joint")):
+    if part.get_children().any(func(child): return child.is_in_group("scenon_iol_joint")):
         return
     var collider := _convex_collider(part.mesh)
     var body := JointBody.new()
@@ -102,11 +102,11 @@ func _add_joint_body(part: MeshInstance3D, joint: String, part_id: String) -> vo
     body.submitted_pose = part.global_transform
     collider.transform = Transform3D(part.global_basis, Vector3.ZERO) * body.shape_offset
     body.sync_to_physics = true
-    body.add_to_group("playlatch_iol_joint")
+    body.add_to_group("scenon_iol_joint")
     body.set_meta("iol_runtime", part.get_meta("iol_runtime"))
     body.set_meta("iol_joint", joint)
     body.set_meta("part_id", part_id)
-    body.set_meta("playlatch_mesh", part)
+    body.set_meta("scenon_mesh", part)
     body.add_child(collider)
     part.add_child(body)
     part.get_meta("iol_runtime").register_joint_body(body)
@@ -117,7 +117,7 @@ func _ready() -> void:
     nodes.push_front(self)
     for node in nodes:
         var metadata: Dictionary = node.get_meta("extras", {})
-        if metadata.get("physics_mode") == "articulated" and metadata.has("playlatch_iol"):
+        if metadata.get("physics_mode") == "articulated" and metadata.has("scenon_iol"):
             _setup_articulated(node, metadata)
     for part: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
         var extras := _part_extras(part)
@@ -127,16 +127,16 @@ func _ready() -> void:
             for surf in range(part.mesh.get_surface_count()):
                 if (part.mesh.surface_get_format(surf) & Mesh.ARRAY_FORMAT_COLOR) != 0:
                     var mat := part.get_active_material(surf)
-                    if mat is BaseMaterial3D and mat.resource_name == "PlayLatchVertexColor" and mat.albedo_texture == null and not mat.vertex_color_use_as_albedo:
+                    if mat is BaseMaterial3D and mat.resource_name == "ScenonVertexColor" and mat.albedo_texture == null and not mat.vertex_color_use_as_albedo:
                         var copy := mat.duplicate() as BaseMaterial3D
                         copy.vertex_color_use_as_albedo = true
                         part.set_surface_override_material(surf, copy)
-        if part.get_meta("playlatch_articulated", false):
+        if part.get_meta("scenon_articulated", false):
             if extras.has("iol_joint") and part.mesh:
                 _add_joint_body(part, extras.iol_joint, part_id)
                 continue
         elif extras.get("visual_only", false):
-            part.set_meta("playlatch_visual_only", true)
+            part.set_meta("scenon_visual_only", true)
             continue
         elif extras.get("physics_mode", "static") == "dynamic" and part_id != "RoomShell":
             var room := get_parent()
@@ -148,9 +148,9 @@ func _ready() -> void:
             continue
         if not part.mesh:
             continue
-        if part.has_meta("playlatch_dynamic_body") and is_instance_valid(part.get_meta("playlatch_dynamic_body")):
+        if part.has_meta("scenon_dynamic_body") and is_instance_valid(part.get_meta("scenon_dynamic_body")):
             continue
-        if part.get_children().any(func(child): return child.is_in_group("playlatch_collider")):
+        if part.get_children().any(func(child): return child.is_in_group("scenon_collider")):
             continue
         var shape := part.mesh.create_trimesh_shape()
         if not shape:
@@ -160,14 +160,14 @@ func _ready() -> void:
         collider.shape = shape
         var body := StaticBody3D.new()
         body.set_meta("part_id", part_id)
-        body.add_to_group("playlatch_collider")
+        body.add_to_group("scenon_collider")
         body.add_child(collider)
         part.add_child(body)
 
 
 func _start_revision_body(part: MeshInstance3D) -> void:
     var body := make_dynamic(part)
-    if body and part.get_meta("playlatch_pending", false):
+    if body and part.get_meta("scenon_pending", false):
         var pending := PendingTranslation.new()
         pending.body = body
         part.add_child(pending, false, Node.INTERNAL_MODE_BACK)
@@ -175,7 +175,7 @@ func _start_revision_body(part: MeshInstance3D) -> void:
 
 func _set_static_disabled(part: MeshInstance3D, disabled: bool) -> void:
     for body in part.get_children():
-        if body is StaticBody3D and body.is_in_group("playlatch_collider"):
+        if body is StaticBody3D and body.is_in_group("scenon_collider"):
             for collider in body.get_children():
                 if collider is CollisionShape3D:
                     collider.disabled = disabled
@@ -197,14 +197,14 @@ func _convex_collider(mesh: Mesh) -> CollisionShape3D:
 func make_dynamic(part: MeshInstance3D) -> RigidBody3D:
     if not is_instance_valid(part) or not part.mesh or not part.is_inside_tree():
         return null
-    if part.get_meta("playlatch_articulated", false):
+    if part.get_meta("scenon_articulated", false):
         return null
     var extras := _part_extras(part)
     var part_id := str(part.get_meta("part_id", extras.get("part_id", part.name)))
-    if part_id == "RoomShell" or extras.get("visual_only", false) or part.get_meta("playlatch_visual_only", false):
+    if part_id == "RoomShell" or extras.get("visual_only", false) or part.get_meta("scenon_visual_only", false):
         return null
-    if part.has_meta("playlatch_dynamic_body"):
-        var existing = part.get_meta("playlatch_dynamic_body")
+    if part.has_meta("scenon_dynamic_body"):
+        var existing = part.get_meta("scenon_dynamic_body")
         if is_instance_valid(existing):
             return existing
 
@@ -225,9 +225,9 @@ func make_dynamic(part: MeshInstance3D) -> RigidBody3D:
     # A downward-aimed shove should still slide the prop along the floor.
     material.friction = 0.35
     body.physics_material_override = material
-    body.add_to_group("playlatch_dynamic_body")
+    body.add_to_group("scenon_dynamic_body")
     body.set_meta("part_id", part_id)
-    body.set_meta("playlatch_mesh", part)
+    body.set_meta("scenon_mesh", part)
     body.add_child(collider)
     var remote := RemoteTransform3D.new()
     remote.update_position = true
@@ -236,18 +236,18 @@ func make_dynamic(part: MeshInstance3D) -> RigidBody3D:
     body.add_child(remote)
     part.get_parent().add_child(body)
     remote.remote_path = remote.get_path_to(part)
-    part.set_meta("playlatch_dynamic_body", body)
-    part.set_meta("playlatch_local_center", aabb.get_center())
-    part.set_meta("playlatch_radius", maxf(aabb.size.length() * 0.5, 0.15))
+    part.set_meta("scenon_dynamic_body", body)
+    part.set_meta("scenon_local_center", aabb.get_center())
+    part.set_meta("scenon_radius", maxf(aabb.size.length() * 0.5, 0.15))
     return body
 
 
 func restore_static(part: MeshInstance3D, original_transform: Transform3D) -> void:
     if not is_instance_valid(part):
         return
-    if part.has_meta("playlatch_dynamic_body"):
-        var body = part.get_meta("playlatch_dynamic_body")
-        part.remove_meta("playlatch_dynamic_body")
+    if part.has_meta("scenon_dynamic_body"):
+        var body = part.get_meta("scenon_dynamic_body")
+        part.remove_meta("scenon_dynamic_body")
         if is_instance_valid(body):
             for child in body.get_children():
                 if child is RemoteTransform3D:

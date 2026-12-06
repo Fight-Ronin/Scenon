@@ -1,4 +1,4 @@
-name: PlayLatch CI
+name: Scenon CI
 
 on:
   push:
@@ -27,19 +27,19 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
-      - name: Install PlayLatch with repair extras
+      - name: Install Scenon with repair extras
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[repair]"
 
       - name: Verify environment diagnostics
         run: |
-          python -m playlatch doctor
-          python -m playlatch doctor --json
+          python -m scenon doctor
+          python -m scenon doctor --json
 
       - name: Verify scene-agnostic core boundary and full test suite
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
-          python -m unittest playlatch/tests/test_core_scene_agnostic.py -v
-          python -m unittest discover -s playlatch/tests -p "test_*.py" -v
+          python -m unittest scenon/tests/test_core_scene_agnostic.py -v
+          python -m unittest discover -s scenon/tests -p "test_*.py" -v

@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "playlatch"
+name = "scenon"
 version = "0.1.0"
 description = "Author, upgrade, and revise editable Godot scenes from RGB-D and video captures."
 requires-python = ">=3.11"
@@ -21,23 +21,23 @@ video = ["pycolmap>=4.2,<5", "onnxruntime>=1.18"]
 all = ["pycolmap>=4.2,<5", "scikit-image==0.26.0", "fast-simplification==0.2.0", "onnxruntime>=1.18"]
 
 [project.scripts]
-playlatch = "playlatch.cli:main"
+scenon = "scenon.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["playlatch", "playlatch.adapters", "playlatch.core", "playlatch.checks",
-           "playlatch.frontends", "playlatch.templates", "playlatch.tests"]
+include = ["scenon", "scenon.adapters", "scenon.core", "scenon.checks",
+           "scenon.frontends", "scenon.templates", "scenon.tests"]
 
 [tool.setuptools.package-data]
-playlatch = ["requirements*.txt", "reference/*.json", "README.md"]
-"playlatch.checks" = ["*.gd", "*.sh"]
-"playlatch.templates" = [
+scenon = ["requirements*.txt", "reference/*.json", "README.md"]
+"scenon.checks" = ["*.gd", "*.sh"]
+"scenon.templates" = [
     "godot_scene/*.in",
     "godot_scene/*.gd",
     "godot_scene/*.gdshader",
     "godot_scene/*.tscn",
     "godot_scene/*.tres",
     "godot_scene/README.md",
-    "godot_scene/addons/playlatch/*.cfg",
-    "godot_scene/addons/playlatch/*.gd",
+    "godot_scene/addons/scenon/*.cfg",
+    "godot_scene/addons/scenon/*.gd",
 ]
-"playlatch.tests" = ["README.md"]
+"scenon.tests" = ["README.md"]

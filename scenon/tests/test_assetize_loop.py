@@ -1,0 +1,248 @@
+"""Exercise the diagnostic repair loop with real subprocess providers and calibrated captures."""
+from contextlib import redirect_stderr
+from io import BytesIO, StringIO
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from PIL import Image
+
+from scenon import cli
+from scenon.checks.assetize_probe import GODOT_PROBE, command, generate_table
+from scenon.core import glb, scene_export, scene_upgrade
+from scenon.core.scene_transfer import match_room
+from scenon.frontends.assetize import assetize_room
+from scenon.frontends.candidate_providers import (
+    CommandCandidateProvider, HttpImageTo3DProvider, LocalLibraryProvider, collect_candidates,
+)
+from scenon.tests import test_scene_upgrade as fixtures
+from scenon.tests.test_texture_bake import MARKS, ROOT, TRIAL, export_cli
+
+
+def print_metrics(label, result):
+    for step in result["rounds"]:
+        part, = step["parts"]
+        best = next(c for c in part["candidates"] if c["recipe"].startswith("external:"))
+        metrics = {k: best[k] for k in ("recipe", "accepted", "status", "reason", "score", "depth_agree_ratio",
+                                        "silhouette_iou", "tot_fs_violation_ratio", "ext_fs_violation_ratio")}
+        diag = best["diagnostics"]
+        metrics.update({k: diag[k] for k in ("fs_violation_centroid_local", "worst_view_stamp", "worst_view_fs_ratio")})
+        print(label, "round", step["round"], json.dumps(metrics))
+
+
+def part_png(path, name):
+    doc, binary = glb.load_glb(path)
+    node = next(n for n in doc["nodes"] if n.get("name") == name)
+    for prim in doc["meshes"][node["mesh"]]["primitives"]:
+        mat = doc["materials"][prim["material"]]
+        tex = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+        if tex is not None:
+            return fixtures._image_bytes(doc, binary, tex["index"])
+
+
+class AssetizeLoopTests(unittest.TestCase):
+    def setUp(self):
+        # Reuse the calibrated four-view table and floor from the external registration tests.
+        fixture = fixtures.RoomUpgradeTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.work = fixture.work
+        self.source, self.selection, self.tf, self.v1, self.table = fixture.canonical_table_fixture()
+
+    def test_feedback_repairs_and_converges_early(self):
+        Image.new("RGBA", (16, 16)).save(self.work / "Table_cutout.png")
+        output = self.work / "result.glb"
+        result = assetize_room(self.work, self.selection, self.source, v1_glb=self.v1, output_glb=output,
+                               providers=[CommandCandidateProvider(command())], cutout_dir=self.work,
+                               work_dir=self.work / "loop", rebake_uv="never")
+        print_metrics("synthetic", result)
+        self.assertEqual((result["rounds_run"], result["converged_parts"], result["upgraded_parts"]),
+                         (2, ["Table"], ["Table"]))
+        self.assertFalse((self.work / "loop/round_03").exists())
+        self.assertEqual(result["rebaked_parts"], [])
+        self.assertIsNone(part_png(output, "Table"))
+        self.assertEqual(result["v2_sha256"], glb.digest(output))
+        self.assertTrue(result["final_parts"][0]["selected_recipe"].startswith("external:"))
+        decision = match_room(output, self.selection, self.source, v1_glb=self.v1)["parts"][0]["source_backed"]
+        self.assertEqual((decision["status"], decision["blocked"]), ("matched_unique", False))
+
+    def test_rebake_policies(self):
+        tri = self.table @ self.tf[:3, :3].T
+        library = self.work / "library"
+        library.mkdir()
+        asset = fixtures._write_pbr_table(library / "artisan.glb", tri[:12], tri[12:])
+        original = fixtures._image_bytes(*glb.load_glb(asset), 0)
+        for mode, textured, rebaked in (("auto", True, False), ("always", True, True),
+                                        ("auto", False, True), ("never", False, False)):
+            with self.subTest(mode=mode, textured=textured):
+                if not textured:
+                    fixtures.write_canonical_asset(asset, tri)
+                result = assetize_room(self.work, self.selection, self.source, v1_glb=self.v1,
+                                       providers=[LocalLibraryProvider(library)], work_dir=self.work / "policies",
+                                       rebake_uv=mode, rebake_size=128)
+                self.assertEqual(result["converged_parts"], ["Table"])
+                self.assertEqual(result["rebaked_parts"], ["Table"] if rebaked else [])
+                png = part_png(Path(result["final_v2_glb"]), "Table")
+                if rebaked:
+                    with Image.open(BytesIO(png)) as image:
+                        self.assertEqual((image.format, image.size), ("PNG", (128, 128)))
+                else:
+                    self.assertEqual(png, original if textured else None)
+
+    def test_partial_convergence_keeps_earlier_winners(self):
+        """Three independent parts, including a legacy provider that overwrites its GLBs."""
+        class LegacyProvider:
+            name = "legacy"
+
+            def generate(inner, part_name, brief_json, *, cutout_png, output_dir):
+                asset = self.work / f"{part_name}.glb"
+                asset.write_text(output_dir.parents[2].name)
+                return [asset]
+
+        parts = ["Lamp", "Chair", "Desk"]
+        summary = dict(parts=[dict(name=n, brief_path=str(self.work / f"{n}.json")) for n in parts])
+
+        def upgrade(v1, selection, source, output, *, part_names, extra_candidates, heal_floor, diagnose_dir=None):
+            step = output.parent.name
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"v2")
+            if diagnose_dir is None:
+                self.assertEqual(part_names, parts)
+                self.assertEqual({k: paths[0].read_text() for k, paths in extra_candidates.items()},
+                                 {"Lamp": "round_01", "Chair": "round_02", "Desk": "round_01"})
+            reports = []
+            for n in part_names:
+                accepted = step == "round_01" or n != "Desk"
+                meets_target = n == "Lamp" or (n == "Chair" and step == "round_02")
+                candidate = dict(recipe=f"external:{n}", accepted=accepted, score=1.5 if accepted else 0.5,
+                                 tot_fs_violation_ratio=.005 if meets_target else .05,
+                                 metadata=dict(source_glb=str(extra_candidates[n][0])))
+                reports.append(dict(name=n, upgraded=True, candidates=[candidate]))
+            return dict(parts=reports, upgraded_parts=part_names, healed_floor_faces=0, v2_glb=str(output))
+
+        with patch.object(scene_upgrade, "build_part_brief", return_value=summary) as brief, \
+                patch.object(scene_upgrade, "upgrade_room", side_effect=upgrade):
+            result = assetize_room(self.work, self.selection, self.source, v1_glb=self.v1, work_dir=self.work / "multi",
+                                   providers=[LegacyProvider()], rebake_uv="never", target_fs_max=.01, max_rounds=2)
+        brief.assert_called_once()
+        self.assertEqual(result["rounds"][1]["active_parts"], ["Chair", "Desk"])
+        self.assertEqual(result["converged_parts"], ["Chair", "Lamp"])
+        self.assertEqual(result["upgraded_parts"], parts)
+
+    def test_parametric_with_installed_reference(self):
+        generated = self.work / "generated"
+        generated.mkdir()
+        self.v1.rename(generated / "original.glb")
+        (generated / "layout.tscn").write_text(
+            '[ext_resource type="PackedScene" path="newer.glb" id="mesh"]\n'
+            'metadata/scenon_reference = "original.glb"\n')
+        result = assetize_room(self.work, self.selection, self.source, work_dir=self.work / "builtin", rebake_uv="never")
+        self.assertEqual(Path(result["v1_glb"]), (generated / "original.glb").resolve())
+        self.assertEqual((result["rounds_run"], result["converged_parts"]), (1, ["Table"]))
+
+    def test_http_feedback_and_static_library_on_retry(self):
+        feedback = self.work / "Table.json"
+        feedback.write_text('{"round":1}')
+        cutout = self.work / "Table.png"
+        Image.new("RGBA", (16, 16)).save(cutout)
+        library = LocalLibraryProvider(self.work)
+        self.assertEqual(library.generate("Table", feedback, output_dir=self.work, round_idx=2), [])
+        provider = HttpImageTo3DProvider("https://provider.test/generate")
+        with patch("urllib.request.urlopen") as post:
+            response = post.return_value.__enter__.return_value
+            response.read.return_value = self.v1.read_bytes()
+            response.headers = {}
+            result = collect_candidates([library, provider], "Table", feedback, output_dir=self.work / "http",
+                                        cutout_png=cutout, feedback_json=feedback, round_idx=2)
+        self.assertEqual(len(result["Table"]), 1)
+        body = post.call_args.args[0].data
+        self.assertIn(b'name="round_idx"\r\n\r\n2\r\n', body)
+        self.assertIn(b'name="feedback"; filename="Table.json"', body)
+        self.assertIn(feedback.read_bytes(), body)
+
+    def test_cli_limits_checked_before_opening_capture(self):
+        for flag, value in (("--max-rounds", "0"), ("--rebake-size", "63")):
+            with self.subTest(flag=flag), redirect_stderr(StringIO()) as err, self.assertRaises(SystemExit):
+                cli.main(["assetize-room", "room", "marks", "raw", flag, value])
+            self.assertIn(flag, err.getvalue())
+
+
+class CapturedAssetizeTests(unittest.TestCase):
+    def test_publish_and_cold_reopen(self):
+        if not (TRIAL / "first/freeze.json").is_file() or not (TRIAL / "raw/lowres_depth.zip").is_file():
+            self.skipTest("Needs local 41069021 capture")
+        try:
+            godot = cli.godot_executable(None)
+        except ValueError as exc:
+            self.skipTest(str(exc))
+        work = Path(self.enterContext(TemporaryDirectory(prefix="scenon-assetize-test-")))
+        room = work / "room"
+        export = export_cli(TRIAL / "first", TRIAL / "raw", room, "--textured", "--texture-size", "512",
+                            "--selection", str(MARKS))
+        scene = room / "room.tscn"
+        authored = scene.read_text().replace('[node name="Room"', '[sub_resource type="SphereShape3D" id="sphere"]\n\n'
+                                            '[node name="Room"', 1)
+        scene.write_text(authored + '''
+[node name="Trigger" type="Area3D" parent="RoomGeometry/DiningTabletop"]
+
+[node name="Shape" type="CollisionShape3D" parent="RoomGeometry/DiningTabletop/Trigger"]
+shape = SubResource("sphere")
+''')
+        report = work / "report.json"
+        process = subprocess.run(
+            [sys.executable, "-m", "scenon", "assetize-room", room, MARKS, TRIAL / "raw",
+             "--command-provider", shlex.join(command(room / "generated" / export["glb"])),
+             "--work-dir", work / "run", "--parts", "DiningTabletop", "--publish", "--report", report],
+            cwd=ROOT, capture_output=True, text=True, timeout=240,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr or process.stdout)
+        result = json.loads(report.read_text())
+        print_metrics("41069021", result)
+        self.assertEqual((result["rounds_run"], result["converged_parts"], result["rebaked_parts"]),
+                         (2, ["DiningTabletop"], ["DiningTabletop"]))
+        self.assertEqual((result["healed_floor_faces"], result["published"]), (2, True))
+        final, = result["final_parts"]
+        self.assertTrue(final["selected_recipe"].startswith("external:"), final["selected_recipe"])
+        self.assertEqual(result["v2_sha256"], glb.digest(room / "generated" / result["revision"]["glb"]))
+        manifest = json.loads((room / result["revision"]["manifest"]).read_text())
+        self.assertEqual(manifest["parts"][0]["source_backed"]["status"], "matched_unique")
+
+        home = work / "home"
+        editor = home / "Library/Application Support/Godot"
+        editor.mkdir(parents=True)
+        env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_DATA_HOME=str(home / "data"), XDG_CONFIG_HOME=str(home / "config"))
+        if sys.platform == "darwin" and Path("/etc/ssl/cert.pem").is_file():
+            (editor / "editor_settings-4.7.tres").write_text(
+                '[gd_resource type="EditorSettings" format=3]\n\n[resource]\n'
+                'network/tls/editor_tls_certificates = "/etc/ssl/cert.pem"\n')
+            (room / "override.cfg").write_text('[network]\ntls/certificate_bundle_override="/etc/ssl/cert.pem"\n')
+
+        def engine(*args):
+            run = subprocess.run([godot, "--headless", "--path", room, "--log-file", work / "engine.log", *args],
+                                 cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
+            self.assertEqual(run.returncode, 0, run.stdout)
+            self.assertNotIn("ERROR:", run.stdout)
+            return run.stdout.strip()
+
+        version = engine("--version")
+        self.assertIn("4.7.2", version)
+        engine("--import")
+        probe = work / "verify.gd"
+        probe.write_text(GODOT_PROBE)
+        log = engine("--script", probe, "--quit-after", "240")
+        self.assertIn("ASSETIZE_OK", log)
+        print(f"Godot {version} import and separate runtime, zero engine errors.", log.split("ASSETIZE_OK")[-1])
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--generate"]:
+        generate_table(*sys.argv[2:])
+    else:
+        unittest.main()

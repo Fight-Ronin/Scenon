@@ -1,4 +1,4 @@
-name: Deploy PlayLatch Web Demo
+name: Deploy Scenon Web Demo
 
 on:
   push:

@@ -1,16 +1,16 @@
 # Experimental articulated assets
 
-This package turns a URDF visual tree and a portable interaction controller into a standalone glTF 2.0 binary. Run it from the repository root using the PlayLatch Python environment with NumPy, SciPy, trimesh and Pillow.
+This package turns a URDF visual tree and a portable interaction controller into a standalone glTF 2.0 binary. Run it from the repository root using the Scenon Python environment with NumPy, SciPy, trimesh and Pillow.
 
 ## Convert an asset
 
 ```sh
 python -m experimental.iol.urdf_export \
-  outputs/playlatch/urdf-assets/toaster_1005/toaster.urdf /tmp/toaster.glb \
+  outputs/scenon/urdf-assets/toaster_1005/toaster.urdf /tmp/toaster.glb \
   --iol-preset toaster --scale 0.16 --name Toaster --ground
 
 python -m experimental.iol.urdf_export \
-  outputs/playlatch/urdf-assets/baseline/revolute_lock_cabinet.urdf /tmp/cabinet.glb \
+  outputs/scenon/urdf-assets/baseline/revolute_lock_cabinet.urdf /tmp/cabinet.glb \
   --iol-preset cabinet --ground
 ```
 
@@ -27,9 +27,9 @@ The importer reads each visual, including mesh-local scale, material groups and 
 
 The default `--up-axis z` maps `(x, y, z)` to `(x, z, -y)`. The exporter applies the same change of basis to geometry, joint axes, translations and rotations. Use `--up-axis y` for sources already authored Y-up. Movable link nodes sit at their joint origins. Each visual and fixed descendant inherits its nearest movable ancestor’s joint tag. Empty dummy frames fold into their children. The articulated root carries the uniform scale and optional vertical translation that places the lowest vertex of the exported zero pose on the ground.
 
-## The playlatch_iol_v1 contract
+## The scenon_iol_v1 contract
 
-The articulated root’s glTF `extras` contains `part_id`, `physics_mode: "articulated"` and `playlatch_iol`. The last field holds a JSON object with six required keys.
+The articulated root’s glTF `extras` contains `part_id`, `physics_mode: "articulated"` and `scenon_iol`. The last field holds a JSON object with six required keys.
 
 | Key | Meaning |
 | --- | --- |
@@ -55,4 +55,4 @@ For the ARKit review scene, copy `godot/review_iol.gd` to the test project as `r
 PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s experimental/iol/tests -p "test_*.py" -v
 ```
 
-The suite checks the contract, Python/Godot behavior, decoded GLB geometry, material and UV data, and imported runtime interactions. It selects the bundled Godot binary or one on PATH. Set `GODOT` to select a particular 4.7.2 executable. Engine tests skip when Godot is absent. The importer tests always provide synthetic URDFs and also exercise each real fixture installed under `outputs/playlatch/urdf-assets/`. Generated assets and Godot import caches live in temporary directories.
+The suite checks the contract, Python/Godot behavior, decoded GLB geometry, material and UV data, and imported runtime interactions. It selects the bundled Godot binary or one on PATH. Set `GODOT` to select a particular 4.7.2 executable. Engine tests skip when Godot is absent. The importer tests always provide synthetic URDFs and also exercise each real fixture installed under `outputs/scenon/urdf-assets/`. Generated assets and Godot import caches live in temporary directories.

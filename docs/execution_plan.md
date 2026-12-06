@@ -1,4 +1,4 @@
-# PlayLatch 整体执行计划与多 Session 协同规范
+# Scenon 整体执行计划与多 Session 协同规范
 
 2026-12-04 · 现行主计划（执行口令：`3 -> 2 -> 1`）。历史实验与调研流水账保留在 [产品方向与里程碑](product_direction_plan.md) 与 [技术调研日志](agentic_scene_authoring_research.md)。
 
@@ -25,10 +25,10 @@
 
 | 方向 / 模块 | 当前实测信号 | 现行决策 |
 | --- | --- | --- |
-| [采集适配](../playlatch/adapters/arkitscenes.py)、[重建与评分](../playlatch/core/reconstruct.py) | 餐厅与客厅 `41069021` 上 Spearman `0.961–0.984` 准确定位最差秒段（如电视墙 `92.4%` 错误率） | Keep，作为标准采集接入与风险体检入口 |
-| [房间导出](../playlatch/core/scene_export.py)、[原子发布](../playlatch/core/scene_package.py)、[Godot 模板](../playlatch/templates/godot_scene/README.md) | 历史实测重开后保留 `tabletop.tres` 与 `clue_card` 状态 | Keep，作为标准 Godot 工程包格式 |
-| [跨拓扑匹配](../playlatch/core/scene_transfer.py)、[Godot 编辑重放](../playlatch/templates/godot_scene/room_sync.gd) | 历史实验验证拾取迁移、撤销与重做。现行修订支持玩法节点迁移、拆件确认与合件拦截 | Keep，复用源视角证据保护已有编辑 |
-| 运动与多视角研究 | 运动轨迹成功将 RBO 徽章静默误绑转为确认请求；视差选帧优于纯共视点选帧 | 保留历史证据，当前房间匹配使用[可见性](../playlatch/core/visibility.py) |
+| [采集适配](../scenon/adapters/arkitscenes.py)、[重建与评分](../scenon/core/reconstruct.py) | 餐厅与客厅 `41069021` 上 Spearman `0.961–0.984` 准确定位最差秒段（如电视墙 `92.4%` 错误率） | Keep，作为标准采集接入与风险体检入口 |
+| [房间导出](../scenon/core/scene_export.py)、[原子发布](../scenon/core/scene_package.py)、[Godot 模板](../scenon/templates/godot_scene/README.md) | 历史实测重开后保留 `tabletop.tres` 与 `clue_card` 状态 | Keep，作为标准 Godot 工程包格式 |
+| [跨拓扑匹配](../scenon/core/scene_transfer.py)、[Godot 编辑重放](../scenon/templates/godot_scene/room_sync.gd) | 历史实验验证拾取迁移、撤销与重做。现行修订支持玩法节点迁移、拆件确认与合件拦截 | Keep，复用源视角证据保护已有编辑 |
+| 运动与多视角研究 | 运动轨迹成功将 RBO 徽章静默误绑转为确认请求；视差选帧优于纯共视点选帧 | 保留历史证据，当前房间匹配使用[可见性](../scenon/core/visibility.py) |
 | 稀疏点自动补洞 | 办公室接受 `0` 面、大厅仅 `26` 面 | Freeze，缺损转为选区平面代理 |
 | 仅改法线的面片分区 | `41069021` 盲评无明显偏好，易被纹理/颜色边界打断 | Freeze |
 | LLM 纯数字路由 | 固定策略 `<1 ms` 零误绑；本地模型 `5.11 s` 且出现无依据猜测 | Freeze，使用固定规则 |
@@ -40,9 +40,9 @@
 
 | 阶段 | 工作包 | 状态 | 当前交付 |
 | --- | --- | --- | --- |
-| Stage 0 工程与基线 | WP-0A / WP-0B / WP-0C | 已完成 | [测试环境](../playlatch/tests/README.md)、[原生与竞品基线](baselines/stage0_benchmark.md)、[统一 CLI](../playlatch/cli.py) |
-| Stage 1 首次交付 | WP-1A / WP-1B / WP-1S / WP-1C | 已完成 | [选区拆件与修补](../playlatch/core/scene_export.py)、[可试玩工程](../playlatch/templates/godot_scene/README.md)、[评分与叠加图交付](archive/tasks/WP-1S_handoff.md)、[交互选区](../playlatch/core/selection_picker.py) |
-| Stage 2 编辑迁移 | WP-2A / WP-2B / WP-2D / WP-2E | 已完成 | [15/15 跨拓扑基准](archive/tasks/WP-2A_handoff.md)、[修订发布](archive/tasks/WP-2B_handoff.md)、[玩法节点迁移](archive/tasks/WP-2D_handoff.md)、[TUM RGB-D 适配](../playlatch/adapters/tum_rgbd.py) |
+| Stage 0 工程与基线 | WP-0A / WP-0B / WP-0C | 已完成 | [测试环境](../scenon/tests/README.md)、[原生与竞品基线](baselines/stage0_benchmark.md)、[统一 CLI](../scenon/cli.py) |
+| Stage 1 首次交付 | WP-1A / WP-1B / WP-1S / WP-1C | 已完成 | [选区拆件与修补](../scenon/core/scene_export.py)、[可试玩工程](../scenon/templates/godot_scene/README.md)、[评分与叠加图交付](archive/tasks/WP-1S_handoff.md)、[交互选区](../scenon/core/selection_picker.py) |
+| Stage 2 编辑迁移 | WP-2A / WP-2B / WP-2D / WP-2E | 已完成 | [15/15 跨拓扑基准](archive/tasks/WP-2A_handoff.md)、[修订发布](archive/tasks/WP-2B_handoff.md)、[玩法节点迁移](archive/tasks/WP-2D_handoff.md)、[TUM RGB-D 适配](../scenon/adapters/tum_rgbd.py) |
 | 模块整理 | WP-R1 / WP-R2 | 已完成 | [核心与适配层拆分](archive/tasks/WP-R1_handoff.md)、[旧路径清理](archive/tasks/WP-R2_handoff.md) |
 | Stage 2 外部试验 | **WP-2C** | **当前里程碑，待外测** | 3 位外部开发者 × 2 个陌生房间，两种流程交叉实测。[试验手册](trials/WP-2C_protocol.md) · [记录表](trials/WP-2C_scorecard.csv) |
 
@@ -74,7 +74,7 @@ WP-2C 的验收以人工修复与返工时间减少 ≥ 30%、关键交互零静
 1. **禁止触碰冻结模块**：已归档的实验保持冻结，当前可写范围以任务卡为准。
 2. **禁止在代码里写死新场景坐标**：所有新功能必须通过 CLI 参数或 JSON 清单接收选区/路径，禁止再出现类似 `CORNERS = [...]` 的模块级硬编码。
 3. **Godot 包自包含原则**：`examples/` 下的导出物不得引用 `../../outputs/` 或仓库外部硬编码路径，保证复制到任意路径都能 `godot --headless --import` 通过。
-4. **原子输出与可复现验证**：所有新模块必须在 `playlatch/tests/` 补对应单测；脚本退出码、哈希校验和 JSON 字段保持确定性。
+4. **原子输出与可复现验证**：所有新模块必须在 `scenon/tests/` 补对应单测；脚本退出码、哈希校验和 JSON 字段保持确定性。
 
 ## 5. 标准 Codex 任务卡模板（Head Coach 下发用）
 

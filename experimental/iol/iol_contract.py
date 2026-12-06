@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from playlatch.core import glb
+from scenon.core import glb
 
 
 _COMPARISONS = {"<": operator.lt, "<=": operator.le, ">": operator.gt,
@@ -578,7 +578,7 @@ def build_articulated_glb(path, *, root_name, links, iol_bundle, root_transform=
     """Pack link-local geometry, parent pivots and validated operational logic into one GLB."""
     bundle = validate_iol_bundle(iol_bundle)
     root = dict(name=_name(root_name), extras=dict(part_id=root_name, physics_mode="articulated",
-                                                   playlatch_iol=bundle), **_root_pose(root_transform))
+                                                   scenon_iol=bundle), **_root_pose(root_transform))
     names = [_name(link["name"]) for link in _list(links)]
     _unique([root_name, *names])
     indices = {name: i for i, name in enumerate([root_name, *names])}
