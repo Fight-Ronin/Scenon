@@ -398,17 +398,24 @@ def _mask_to_polygon(mask: np.ndarray, *, epsilon_frac: float = 0.008, max_verti
 
 
 def _extract_rgba_cutout(view: ViewObservation, mask: np.ndarray, *, pad_frac: float = 0.08) -> Image.Image:
-    ys, xs = np.nonzero(mask)
+    clean_mask = mask.astype(np.uint8)
+    # Trim 1px outer silhouette fringe on substantial masks so adjacent surfaces (e.g. a TV base
+    # resting on a cabinet) do not bleed into Image-to-3D cutouts and trigger hallucinated bars.
+    if int(clean_mask.sum()) >= 1500:
+        eroded = cv2.erode(clean_mask, np.ones((3, 3), np.uint8), iterations=1)
+        if int(eroded.sum()) >= int(0.70 * clean_mask.sum()):
+            clean_mask = eroded
+    ys, xs = np.nonzero(clean_mask)
     if not len(ys):
         return Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    h, w = mask.shape
+    h, w = clean_mask.shape
     y0, y1 = int(ys.min()), int(ys.max()) + 1
     x0, x1 = int(xs.min()), int(xs.max()) + 1
     pad = int(round(max(y1 - y0, x1 - x0) * pad_frac))
     y0, y1 = max(0, y0 - pad), min(h, y1 + pad)
     x0, x1 = max(0, x0 - pad), min(w, x1 + pad)
     rgb = view.rgb[y0:y1, x0:x1]
-    alpha = (mask[y0:y1, x0:x1].astype(np.uint8) * 255)
+    alpha = (clean_mask[y0:y1, x0:x1] * 255)
     rgba = np.dstack((rgb, alpha))
     return Image.fromarray(rgba, mode="RGBA")
 
@@ -740,3 +747,8 @@ def auto_select_part(
         output_dir=output_dir, capture_id=capture_id or default_cap,
         existing_selection=existing_selection,
     )
+
+
+from playlatch.core import selection_picker as _selection_picker
+
+_selection_picker.register_multiview_selector(auto_select_from_arrays)

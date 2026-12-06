@@ -272,7 +272,12 @@ class PickerTests(unittest.TestCase):
 
     def test_wand_multiview_mode_in_picker_session(self):
         # Verify the browser /api/wand endpoint supports mode='multiview' (1-click 3D auto-select)
-        # and returns a valid outline + multi-view voting stats + saved RGBA cutout.
+        # via registered/injected frontend selector and fails cleanly when unregistered.
+        with patch.object(selection_picker, "_MULTIVIEW_SELECTOR", None):
+            with self.assertRaisesRegex(RuntimeError, "Multiview wand selection requires"):
+                self.session.wand_outline(0.0, 26, 25, mode="multiview", name="Desk")
+        from playlatch.frontends.segment import auto_select_from_arrays
+        selection_picker.register_multiview_selector(auto_select_from_arrays)
         res = self.session.wand_outline(0.0, 26, 25, mode="multiview", name="Desk")
         self.assertEqual(res["mode"], "multiview")
         self.assertGreaterEqual(len(res["outline"]), 3)

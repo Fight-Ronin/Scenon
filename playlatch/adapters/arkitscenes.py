@@ -13,13 +13,15 @@ import numpy as np
 
 from playlatch.core import scene_export, scene_transfer, scene_upgrade
 from playlatch.core.capture import ViewObservation
+from playlatch.core.scene_package import default_godot_template
 
 
 ARKIT_TO_GLTF = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]])
 ROOM_PREFIX = "arkit"
 ROOM_LABEL = "ARKitScenes room"
 MATERIAL_NOTE = "Edit the tabletop albedo colour or roughness in `tabletop.tres`."
-TEMPLATE = Path(__file__).resolve().parents[2] / "examples/arkit_room"
+TEMPLATE = default_godot_template()
+DEFAULT_SELECTION = Path(__file__).resolve().parents[1] / "reference/arkit_41069021_selection.json"
 
 
 def digest(path):
@@ -159,7 +161,8 @@ def sample_trajectory(raw):
     return [float(start), float(end)], [dict(zip(names, map(np.stack, zip(*r)))) for r in (fit, route)]
 
 
-def freeze(folder, output, *, complete_holes=False, complete_planes=False, smooth_iters=0):
+def freeze(folder, output, *, complete_holes=False, complete_planes=False, smooth_iters=0,
+           voxel=0.04, target_faces=24000, method="tsdf"):
     from playlatch.core.reconstruct import freeze_route
 
     if (output / "freeze.json").exists():
@@ -171,6 +174,12 @@ def freeze(folder, output, *, complete_holes=False, complete_planes=False, smoot
         views = [source.observation(t) for t in fit["stamp"]]
     raw_hashes = {p.name: digest(p) for p in sorted(folder.iterdir()) if p.suffix in (".zip", ".traj")}
     extra = dict(complete_planes=complete_planes) if complete_planes else {}
+    if voxel != 0.04:
+        extra["voxel"] = voxel
+    if target_faces != 24000:
+        extra["target_faces"] = target_faces
+    if method != "tsdf":
+        extra["method"] = method
     return freeze_route(views, route, interval, output, raw_hashes,
                         complete_holes=complete_holes, smooth_iters=smooth_iters, **extra)
 
@@ -246,7 +255,7 @@ def pick(frozen, raw_dir, output_selection, *, capture_id=None, host="127.0.0.1"
 
 
 def export(frozen, raw_dir, output, *, repair=False, selection=None, overlay=None, textured=False, texture_size=2048,
-           pbr_maps=False, exposure_align=False, inpaint_unbaked=False, uv_packer="ortho"):
+           pbr_maps=False, exposure_align=False, inpaint_unbaked=False, uv_packer="ortho", sharp_bake=False):
     command = ["python", "-m", "playlatch", "export-room", str(frozen), str(raw_dir), str(output)]
     if selection is not None:
         command.extend(["--selection", str(selection)])
@@ -266,7 +275,9 @@ def export(frozen, raw_dir, output, *, repair=False, selection=None, overlay=Non
         command.append("--inpaint-unbaked")
     if uv_packer != "ortho":
         command.extend(["--uv-packer", uv_packer])
-    path = TEMPLATE / "selection.json" if selection is None else Path(selection)
+    if sharp_bake:
+        command.append("--sharp-bake")
+    path = DEFAULT_SELECTION if selection is None else Path(selection)
     marks = normalize_legacy_selection(json.loads(path.read_text()))
     lock = verify_lock(frozen, raw_dir)
     mesh, route = _room_inputs(frozen)
@@ -276,6 +287,7 @@ def export(frozen, raw_dir, output, *, repair=False, selection=None, overlay=Non
             overlay=overlay, room_prefix=ROOM_PREFIX, command=command, seed_material=_seed_material,
             textured=textured, texture_size=texture_size, pbr_maps=pbr_maps,
             exposure_align=exposure_align, inpaint_unbaked=inpaint_unbaked, uv_packer=uv_packer,
+            sharp_bake=sharp_bake,
             room_label=ROOM_LABEL, view_aliases={"tabletop_view": "DiningTabletop"},
         )
     return dict(result, mesh_sha256=lock["artifacts"]["mesh.npz"])

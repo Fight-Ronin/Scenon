@@ -13,11 +13,12 @@ import numpy as np
 from playlatch.core import reconstruct, scene_export, scene_transfer, scene_upgrade
 from playlatch.core.capture import ViewObservation
 from playlatch.core.glb import digest
+from playlatch.core.scene_package import default_godot_template
 from . import _polycam_zip_root
 
 
 ROOM_PREFIX = "polycam"
-TEMPLATE = Path(__file__).resolve().parents[2] / "examples/arkit_room"
+TEMPLATE = default_godot_template()
 GL_TO_CV = np.diag([1., -1., -1., 1.])
 MAX_IMAGE_EDGE = 640  # Freeze retains all fit observations in memory for fusion.
 MAX_TEXTURE_EDGE = 1920
@@ -268,7 +269,8 @@ def sample_trajectory(source):
     return [times[start], times[stop]], stamps[fit], route
 
 
-def freeze(folder, output, *, complete_holes=False, complete_planes=False, smooth_iters=0):
+def freeze(folder, output, *, complete_holes=False, complete_planes=False, smooth_iters=0,
+           voxel=0.04, target_faces=24000, method="tsdf"):
     output = Path(output)
     if (output / "freeze.json").exists():
         raise FileExistsError("Use a fresh output directory to preserve the recorded prediction")
@@ -276,6 +278,12 @@ def freeze(folder, output, *, complete_holes=False, complete_planes=False, smoot
         interval, fit, route = sample_trajectory(source)
         views = [source.observation(t) for t in fit]
         extra = dict(complete_planes=complete_planes) if complete_planes else {}
+        if voxel != 0.04:
+            extra["voxel"] = voxel
+        if target_faces != 24000:
+            extra["target_faces"] = target_faces
+        if method != "tsdf":
+            extra["method"] = method
         return reconstruct.freeze_route(views, route, interval, output, source.raw_hashes(),
                                         complete_holes=complete_holes, smooth_iters=smooth_iters, **extra)
 
@@ -310,7 +318,8 @@ def _room_inputs(frozen):
 
 
 def _export_command(frozen, raw_dir, output, selection, repair, overlay=None, *, textured=False, texture_size=2048,
-                    pbr_maps=False, exposure_align=False, inpaint_unbaked=False, uv_packer="ortho"):
+                    pbr_maps=False, exposure_align=False, inpaint_unbaked=False, uv_packer="ortho",
+                    sharp_bake=False):
     command = ["python", "-m", "playlatch", "export-room", str(frozen), str(raw_dir), str(output), "--format", ROOM_PREFIX]
     if selection is not None:
         command.extend(["--selection", str(selection)])
@@ -330,6 +339,8 @@ def _export_command(frozen, raw_dir, output, selection, repair, overlay=None, *,
         command.append("--inpaint-unbaked")
     if uv_packer != "ortho":
         command.extend(["--uv-packer", uv_packer])
+    if sharp_bake:
+        command.append("--sharp-bake")
     return command
 
 
@@ -366,7 +377,7 @@ def pick(frozen, raw_dir, output_selection, *, capture_id=None, host="127.0.0.1"
 
 
 def export(frozen, raw_dir, output, *, repair=False, selection=None, overlay=None, textured=False, texture_size=2048,
-           pbr_maps=False, exposure_align=False, inpaint_unbaked=False, uv_packer="ortho"):
+           pbr_maps=False, exposure_align=False, inpaint_unbaked=False, uv_packer="ortho", sharp_bake=False):
     frozen = Path(frozen)
     with PolycamSource(raw_dir) as source:
         lock = _verify_lock(frozen, source)
@@ -375,11 +386,11 @@ def export(frozen, raw_dir, output, *, repair=False, selection=None, overlay=Non
         command = _export_command(frozen, raw_dir, output, selection, repair, overlay,
                                   textured=textured, texture_size=texture_size, pbr_maps=pbr_maps,
                                   exposure_align=exposure_align, inpaint_unbaked=inpaint_unbaked,
-                                  uv_packer=uv_packer)
+                                  uv_packer=uv_packer, sharp_bake=sharp_bake)
         result = scene_export.export(mesh, route, source, marks, output, template=TEMPLATE, room_prefix=ROOM_PREFIX,
                                     textured=textured, texture_size=texture_size, pbr_maps=pbr_maps,
                                     exposure_align=exposure_align, inpaint_unbaked=inpaint_unbaked,
-                                    uv_packer=uv_packer,
+                                    uv_packer=uv_packer, sharp_bake=sharp_bake,
                                     room_label="Polycam RGB-D room", repair=repair, overlay=overlay, command=command)
     return dict(result, mesh_sha256=lock["artifacts"]["mesh.npz"])
 

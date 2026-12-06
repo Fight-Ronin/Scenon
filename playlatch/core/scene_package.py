@@ -1,6 +1,12 @@
 """Publish a generated layout atomically while retaining the authored Godot resources."""
 import json
 import os
+from pathlib import Path
+
+
+def default_godot_template() -> Path:
+    """Return the canonical in-package Godot scene template directory."""
+    return Path(__file__).resolve().parents[1] / "templates" / "godot_scene"
 
 
 def publish_scene(staged, output, kind):

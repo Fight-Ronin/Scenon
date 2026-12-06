@@ -2,21 +2,12 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
+*.egg-info/
 
 outputs/
 .env
 
-# Local source/downloaded datasets live here; keep only the directory guide tracked.
-data/*
-!data/README.md
-
-# Local media and third-party tool bundles are documented but not committed.
-gs_gen/asset/*.mp4
-gs_gen/tools/colmap-4.0.4-nocuda/
-
-# Local CUDA/PyTorch extension caches should not live in the repo.
-torch_extensions/
-*.egg-info/
-
-# Codex CLI ephemeral last-message capture files
+# Ephemeral agent last-message capture files
+docs/**/WP-*_last_msg.txt
+docs/archive/tasks/*_last_msg.txt
 docs/tasks/*_last_msg.txt

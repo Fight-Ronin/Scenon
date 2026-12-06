@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "playlatch"
 version = "0.1.0"
-description = "Author and revise editable Godot rooms from registered RGB-D captures."
+description = "Author, upgrade, and revise editable Godot scenes from RGB-D and video captures."
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26,<3",
@@ -24,15 +24,20 @@ all = ["pycolmap>=4.2,<5", "scikit-image==0.26.0", "fast-simplification==0.2.0",
 playlatch = "playlatch.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["playlatch", "playlatch.adapters", "playlatch.core", "playlatch.checks", "playlatch.tests",
-           "playlatch.frontends", "examples.arkit_room", "examples.arkit_room.addons.playlatch",
-           "examples.blender_addon", "docs"]
+include = ["playlatch", "playlatch.adapters", "playlatch.core", "playlatch.checks",
+           "playlatch.frontends", "playlatch.templates", "playlatch.tests"]
 
 [tool.setuptools.package-data]
 playlatch = ["requirements*.txt", "reference/*.json", "README.md"]
 "playlatch.checks" = ["*.gd", "*.sh"]
+"playlatch.templates" = [
+    "godot_scene/*.in",
+    "godot_scene/*.gd",
+    "godot_scene/*.gdshader",
+    "godot_scene/*.tscn",
+    "godot_scene/*.tres",
+    "godot_scene/README.md",
+    "godot_scene/addons/playlatch/*.cfg",
+    "godot_scene/addons/playlatch/*.gd",
+]
 "playlatch.tests" = ["README.md"]
-"examples.arkit_room" = ["*.in", "*.gd", "*.gdshader", "*.tscn", "*.tres", "*.json", "README.md"]
-"examples.arkit_room.addons.playlatch" = ["*.cfg", "*.gd"]
-"examples.blender_addon" = ["*.py", "README.md"]
-docs = ["*.md", "baselines/*.md", "tasks/*_handoff.md", "trials/*.md", "trials/*.csv"]

@@ -40,7 +40,7 @@ python -m playlatch auto-select "$work/frozen" "$raw" "$marks" --append \
     --name Chair --stamp "$fit_stamp" --point "$x" "$y" --output-dir "$work/cutouts"
 ```
 
-`freeze` records fit-only geometry, held-out route predictions and input hashes in a fresh directory. `score` verifies the hashes and writes `score.json`, `truth.npz` and the visual comparison `route-check.jpg`. Re-exporting to the same room updates its generated geometry and preserves authored scenes and materials. [Room controls and embedding](../examples/arkit_room/README.md)
+`freeze` records fit-only geometry, held-out route predictions and input hashes in a fresh directory. `score` verifies the hashes and writes `score.json`, `truth.npz` and the visual comparison `route-check.jpg`. Re-exporting to the same room updates its generated geometry and preserves authored scenes and materials. [Scene controls and embedding](templates/godot_scene/README.md)
 
 To fill small depth gaps and apply six Taubin smoothing iterations, run `python -m playlatch freeze "$raw" "$work/frozen-completed" --complete-holes --smooth 6`. Both options also work independently with ARKitScenes, TUM or Polycam. Either option activates missing-face color recovery. The optional `completion` entry in `freeze.json` counts synthesized triangles before simplification and recovered or fallback colors on the final mesh.
 
@@ -210,7 +210,7 @@ The edit file maps source selection names to changes. This example colors the ta
 
 `material_path` accepts a Godot resource path or a path relative to the installed room. An RGBA edit adjusts a per-part copy of the finish. Omit `--edits` to replay the authored material override and translation for each selected part. Supplied fields take precedence over the corresponding authored values.
 
-The JSON result names the content-hashed transfer report and gives the publication decision. A blocked part leaves the active layout intact and returns exit status 1. Use `--allow-blocked` to inspect the revision in Godot with blocked edits suppressed. Press **C** in the preview to confirm pending split displacements. Reopening the same GLB restores the decision. A changed GLB requires a fresh confirmation. [Godot workflow](../examples/arkit_room/README.md)
+The JSON result names the content-hashed transfer report and gives the publication decision. A blocked part leaves the active layout intact and returns exit status 1. Use `--allow-blocked` to inspect the revision in Godot with blocked edits suppressed. Press **C** in the preview to confirm pending split displacements. Reopening the same GLB restores the decision. A changed GLB requires a fresh confirmation. [Godot workflow](templates/godot_scene/README.md)
 
 For native Blender editing, install [PlayLatch Room Bridge](../examples/blender_addon/playlatch_bridge.py) via **Edit → Preferences → Add-ons → Install from Disk** to import the installed `room-*.glb`, inspect or tag `part_id` properties, export `v2.glb` with glTF extras intact, and publish revisions directly back to Godot. [Blender add-on guide](../examples/blender_addon/README.md)
 
@@ -234,7 +234,7 @@ python -m playlatch check-room "$work/frozen" "$raw" "$work/review" --godot godo
 | `adapters/polycam.py` | Polycam Raw and Nerfstudio `transforms.json` reader, calibration and room commands |
 | `adapters/video_ingest.py` | Phone video / photo folder keyframe selection, CPU `pycolmap` SfM, and stereo depth ingestion |
 | `reference/` | Fit selections for captures 41069021 and 42445991 |
-| `../examples/arkit_room/` | Godot room templates used by the exporter |
+| `templates/godot_scene/` | In-package Godot 4 scene template, Walk review controls, style shaders & EditorPlugin |
 | `../examples/blender_addon/` | Single-file Blender 4.x / 5.3 companion add-on for editing and publishing rooms |
 | `checks/` | Smoke runner, room review and Blender/Godot transfer benchmark |
 | `tests/` | CLI, core, adapter and Godot package tests |

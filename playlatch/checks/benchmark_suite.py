@@ -363,7 +363,7 @@ def assetize(row, data, work, baseline, doctor):
     raw = data / "route-trial/41069021/raw"
     require(*(raw / f for f in ARKIT_FILES), MARKS)
     from PIL import Image
-    from playlatch.tests.test_assetize_loop import GODOT_PROBE, command as provider_command
+    from playlatch.checks.assetize_probe import GODOT_PROBE, command as provider_command
 
     work.mkdir()
     adapter = get_adapter("arkit")

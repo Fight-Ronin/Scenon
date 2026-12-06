@@ -76,7 +76,7 @@ python -m playlatch open "$work/scene"
 
 > Legacy `*-room` subcommands (e.g. `export-room`, `pick-room`, `open-room`, `assetize-room`) and `--room-height-m` remain supported as backward-compatible aliases.
 
-See the complete CLI guide in [playlatch/README.md](playlatch/README.md) and Godot controls / embedding instructions in [examples/arkit_room/README.md](examples/arkit_room/README.md).
+See the complete CLI guide in [playlatch/README.md](playlatch/README.md) and Godot controls / embedding instructions in [playlatch/templates/godot_scene/README.md](playlatch/templates/godot_scene/README.md).
 
 ---
 
@@ -101,7 +101,7 @@ Measured end-to-end on real captures with cold Godot 4.7.2 imports and Blender 5
 | [playlatch/core](playlatch/core/) | 100% scene-agnostic reconstruction, UV/PBR baking, `scene_export`, `scene_upgrade` verifier & `scene_transfer` matching |
 | [playlatch/adapters](playlatch/adapters/) | ARKitScenes, TUM RGB-D, Polycam / `transforms.json`, and pure-RGB video ingest |
 | [playlatch/frontends](playlatch/frontends/) | Multi-view auto-selection, `scene_audit` / `scene_plan` / `build_scene`, candidate providers (local/HTTP/Fal/Tripo/Meshy), closed-loop `assetize`, and `render-qa` |
-| [examples/arkit_room](examples/arkit_room/) | Godot 4 scene template, dynamic `RigidBody3D` collision, Walk review, 4-style shaders & EditorPlugin |
+| [playlatch/templates/godot_scene](playlatch/templates/godot_scene/) | In-package Godot 4 scene template, dynamic `RigidBody3D` collision, Walk review, 4-style shaders & EditorPlugin |
 | [examples/blender_addon](examples/blender_addon/) | Single-file Blender 4.x / 5.3 round-trip bridge add-on |
 | [playlatch/checks](playlatch/checks/) | Smoke runner, cross-modal benchmark suite, and Blender/Godot transfer verifier |
 | [playlatch/tests](playlatch/tests/README.md) | Unit, adapter, PBR, dynamic physics, revision, and GPU style regression tests |

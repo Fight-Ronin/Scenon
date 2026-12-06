@@ -1,5 +1,5 @@
+# Mirrors [project.optional-dependencies].repair in pyproject.toml
 -r requirements.txt
 pycolmap>=4.2,<5
-scipy>=1.10,<2
 scikit-image==0.26.0
 fast-simplification==0.2.0

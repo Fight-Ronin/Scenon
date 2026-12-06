@@ -133,11 +133,16 @@ class CliTests(unittest.TestCase):
         self.assertEqual(set(extras["all"]), repair | video)
         setup = config["tool"]["setuptools"]
         include = setup["packages"]["find"]["include"]
+        self.assertTrue(all(pattern == "playlatch" or pattern.startswith("playlatch.") for pattern in include), include)
         for package, files in {
             "playlatch.frontends": ["segment.py", "candidate_providers.py"],
-            "examples.arkit_room": ["room_postprocess.gdshader"],
-            "examples.arkit_room.addons.playlatch": ["plugin.cfg", "plugin.gd", "panel.gd"],
-            "examples.blender_addon": ["playlatch_bridge.py", "README.md"],
+            "playlatch.templates": [
+                "godot_scene/room_postprocess.gdshader",
+                "godot_scene/room_collision.gd",
+                "godot_scene/addons/playlatch/plugin.cfg",
+                "godot_scene/addons/playlatch/plugin.gd",
+                "godot_scene/addons/playlatch/panel.gd",
+            ],
         }.items():
             with self.subTest(package=package):
                 self.assertTrue(any(fnmatchcase(package, pattern) for pattern in include))

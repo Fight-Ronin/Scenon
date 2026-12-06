@@ -17,10 +17,11 @@ from scipy.spatial.transform import Rotation
 from playlatch.core import reconstruct, scene_export, scene_transfer, scene_upgrade
 from playlatch.core.capture import ViewObservation
 from playlatch.core.glb import digest
+from playlatch.core.scene_package import default_godot_template
 from . import TUM_INDICES, _archive_root, _archives, _tum_archive
 
 
-TEMPLATE = Path(__file__).resolve().parents[2] / "examples/arkit_room"
+TEMPLATE = default_godot_template()
 ROOM_PREFIX = "tum"
 TUM_TO_GLTF = [[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]]
 # TUM RGB-D benchmark RGB calibration at 640 x 480.
@@ -236,7 +237,8 @@ def sample_trajectory(source, *, max_seconds=None):
     return [times[start], times[stop]], stamps[fit_sample], route
 
 
-def freeze(folder, output, *, max_seconds=None, complete_holes=False, complete_planes=False, smooth_iters=0):
+def freeze(folder, output, *, max_seconds=None, complete_holes=False, complete_planes=False, smooth_iters=0,
+           voxel=0.04, target_faces=24000, method="tsdf"):
     output = Path(output)
     if (output / "freeze.json").exists():
         raise FileExistsError("Use a fresh output directory to preserve the recorded prediction")
@@ -244,6 +246,12 @@ def freeze(folder, output, *, max_seconds=None, complete_holes=False, complete_p
         interval, fit, route = sample_trajectory(source, max_seconds=max_seconds)
         views = [source.observation(t) for t in fit]
         extra = dict(complete_planes=complete_planes) if complete_planes else {}
+        if voxel != 0.04:
+            extra["voxel"] = voxel
+        if target_faces != 24000:
+            extra["target_faces"] = target_faces
+        if method != "tsdf":
+            extra["method"] = method
         return reconstruct.freeze_route(views, route, interval, output, source.raw_hashes(),
                                         complete_holes=complete_holes, smooth_iters=smooth_iters, **extra)
 
@@ -278,7 +286,8 @@ def _room_inputs(frozen):
 
 
 def _export_command(frozen, raw_dir, output, selection, repair, overlay=None, *, textured=False, texture_size=2048,
-                    pbr_maps=False, exposure_align=False, inpaint_unbaked=False, uv_packer="ortho"):
+                    pbr_maps=False, exposure_align=False, inpaint_unbaked=False, uv_packer="ortho",
+                    sharp_bake=False):
     command = ["python", "-m", "playlatch", "export-room", str(frozen), str(raw_dir), str(output), "--format", "tum"]
     if selection is not None:
         command.extend(["--selection", str(selection)])
@@ -298,6 +307,8 @@ def _export_command(frozen, raw_dir, output, selection, repair, overlay=None, *,
         command.append("--inpaint-unbaked")
     if uv_packer != "ortho":
         command.extend(["--uv-packer", uv_packer])
+    if sharp_bake:
+        command.append("--sharp-bake")
     return command
 
 
@@ -334,7 +345,7 @@ def pick(frozen, raw_dir, output_selection, *, capture_id=None, host="127.0.0.1"
 
 
 def export(frozen, raw_dir, output, *, repair=False, selection=None, overlay=None, textured=False, texture_size=2048,
-           pbr_maps=False, exposure_align=False, inpaint_unbaked=False, uv_packer="ortho"):
+           pbr_maps=False, exposure_align=False, inpaint_unbaked=False, uv_packer="ortho", sharp_bake=False):
     frozen = Path(frozen)
     with TUMSource(raw_dir) as source:
         lock = _verify_lock(frozen, source)
@@ -343,11 +354,11 @@ def export(frozen, raw_dir, output, *, repair=False, selection=None, overlay=Non
         command = _export_command(frozen, raw_dir, output, selection, repair, overlay,
                                   textured=textured, texture_size=texture_size, pbr_maps=pbr_maps,
                                   exposure_align=exposure_align, inpaint_unbaked=inpaint_unbaked,
-                                  uv_packer=uv_packer)
+                                  uv_packer=uv_packer, sharp_bake=sharp_bake)
         result = scene_export.export(mesh, route, source, marks, output, template=TEMPLATE, room_prefix=ROOM_PREFIX,
                                     textured=textured, texture_size=texture_size, pbr_maps=pbr_maps,
                                     exposure_align=exposure_align, inpaint_unbaked=inpaint_unbaked,
-                                    uv_packer=uv_packer,
+                                    uv_packer=uv_packer, sharp_bake=sharp_bake,
                                     room_label="TUM RGB-D room", repair=repair, overlay=overlay, command=command)
     return dict(result, mesh_sha256=lock["artifacts"]["mesh.npz"])
 

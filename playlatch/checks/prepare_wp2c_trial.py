@@ -42,7 +42,9 @@ def capture_inputs(data, capture):
 def copy_trial_runtime(destination):
     # Ship the participant commands, dependencies and templates with the room data.
     for pattern in ("playlatch/*.py", "playlatch/requirements*.txt", "playlatch/core/*.py",
-                    "playlatch/adapters/*.py", "examples/arkit_room/*"):
+                    "playlatch/adapters/*.py", "playlatch/reference/*.json",
+                    "playlatch/templates/*.py", "playlatch/templates/godot_scene/*",
+                    "playlatch/templates/godot_scene/addons/playlatch/*"):
         for source in ROOT.glob(pattern):
             if source.is_file() and not source.name.startswith("."):
                 target = destination / source.relative_to(ROOT)

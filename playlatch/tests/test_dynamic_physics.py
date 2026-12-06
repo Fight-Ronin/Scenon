@@ -12,10 +12,11 @@ import unittest
 import numpy as np
 
 from playlatch.core import glb
+from playlatch.core.scene_package import default_godot_template
 
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATE = ROOT / "examples/arkit_room"
+TEMPLATE = default_godot_template()
 BUNDLED = ROOT / "outputs/tools/Godot.app/Contents/MacOS/Godot"
 REAL = ROOT / "outputs/playlatch/route-trial/41069021/room/generated"
 

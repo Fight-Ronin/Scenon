@@ -37,6 +37,8 @@ def freeze(args):
         extra["voxel"] = args.voxel
     if getattr(args, "target_faces", 24000) != 24000:
         extra["target_faces"] = args.target_faces
+    if getattr(args, "method", "tsdf") != "tsdf":
+        extra["method"] = args.method
     args.adapter.freeze(args.raw_dir, args.frozen_dir, complete_holes=args.complete_holes,
                         smooth_iters=args.smooth, **extra)
 
@@ -68,6 +70,8 @@ def export_room(args):
         texture_options["inpaint_unbaked"] = True
     if args.uv_packer != "ortho":
         texture_options["uv_packer"] = args.uv_packer
+    if args.sharp_bake:
+        texture_options["sharp_bake"] = True
     result = args.adapter.export(args.frozen_dir, args.raw_dir, args.project_dir, repair=args.repair,
                                  selection=args.selection, overlay=args.overlay, **texture_options)
     print(json.dumps(result, indent=2))
@@ -201,6 +205,10 @@ def open_room(args):
 
 
 def pick_room(args):
+    try:
+        from playlatch.frontends import segment as _segment  # noqa: F401
+    except ImportError:
+        pass
     args.adapter.pick(args.frozen_dir, args.raw_dir, args.output_selection, capture_id=args.capture_id,
                       host=args.host, port=args.port, open_browser=not args.no_browser)
     return 0
@@ -557,6 +565,8 @@ def main(argv=None):
                          help="TSDF voxel size in metres (default 0.04; use 0.025 for HD detail)")
     capture.add_argument("--target-faces", type=int, default=24000, metavar="INT",
                          help="Simplified triangle budget for measured geometry (default 24000; use 60000 for HD)")
+    capture.add_argument("--method", choices=("tsdf", "poisson"), default="tsdf",
+                         help="Surface reconstruction backend: tsdf (default) or poisson (watertight, zero wall holes)")
     capture.set_defaults(run=freeze)
 
     assess = commands.add_parser("score", help="Score frozen predictions against the capture")
@@ -592,6 +602,8 @@ def main(argv=None):
                       help="Harmonically diffuse baked colors across unobserved texels inside valid UV charts")
     room.add_argument("--uv-packer", choices=("ortho", "xatlas", "auto"), default="ortho",
                       help="UV atlas packer: ortho (default), xatlas (high fill efficiency), or auto")
+    room.add_argument("--sharp-bake", action="store_true",
+                      help="Use best-view-dominant texture blending to eliminate multi-view ghosting")
     room.add_argument("--selection", type=Path, metavar="PATH", help="Use this selection file")
     room.add_argument("--overlay", type=Path, metavar="PATH",
                       help="Save a JPEG or PNG comparing each fit selection with the visible exported faces")

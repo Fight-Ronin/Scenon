@@ -160,13 +160,23 @@ def _patch_preview(source, allowed, mark):
     return patch, result
 
 
+_MULTIVIEW_SELECTOR = None
+
+
+def register_multiview_selector(selector):
+    """Register an optional frontend callback for mode='multiview' wand selection."""
+    global _MULTIVIEW_SELECTOR
+    _MULTIVIEW_SELECTOR = selector
+
+
 class SelectionSession:
     def __init__(self, mesh, route, source: CaptureSource, capture_id, output_path, *,
-                 score=None, freeze=None, initial_selection=None):
+                 score=None, freeze=None, initial_selection=None, multiview_selector=None):
         self.mesh = mesh
         self.source = source
         self.capture_id = capture_id
         self.output_path = Path(output_path)
+        self._multiview_selector = multiview_selector
         self.stamps = tuple(map(float, route["fit_stamps"]))
         self.allowed = set(self.stamps)
         if not self.stamps or not self.allowed.issubset(source.registered_stamps()):
@@ -250,7 +260,12 @@ class SelectionSession:
                 or stamp not in self.allowed):
             raise ValueError("Expected a registered fit stamp")
         if mode == "multiview":
-            from playlatch.frontends.segment import auto_select_from_arrays
+            selector = self._multiview_selector or _MULTIVIEW_SELECTOR
+            if selector is None:
+                raise RuntimeError(
+                    "Multiview wand selection requires a registered frontend selector "
+                    "(pass multiview_selector=... or import playlatch.frontends.segment)."
+                )
 
             view = self.source.observation(stamp)
             w, h = view.size
@@ -261,7 +276,7 @@ class SelectionSession:
             safe_name = "".join(ch if (ch.isalnum() or ch in "-_") else "_" for ch in part_name)
             cutout_dir = self.output_path.parent / "cutouts"
             with self._save_lock:
-                res = auto_select_from_arrays(
+                res = selector(
                     self.mesh["vertices"], self.mesh["faces"], self.stamps, self.source,
                     safe_name, float(stamp), point_xy=(int(x), int(y)),
                     backend="auto", output_dir=cutout_dir, capture_id=self.capture_id,

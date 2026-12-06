@@ -94,8 +94,8 @@ def make_revision(case, v1, v2):
 
 class CoreSceneTests(unittest.TestCase):
     def test_core_boundary(self):
-        forbidden = {"arkit_capture", "arkitscenes", "adapters", "checks", "authoring", "facet_partition",
-                     "surface_repair", "lod"}
+        forbidden = {"arkit_capture", "arkitscenes", "adapters", "checks", "frontends", "authoring",
+                     "facet_partition", "surface_repair", "lod"}
         literals = ("arkit", "lowres_depth", "lowres_wide", "diningtabletop", "observedscreen",
                     "41069021", "42445991")
         for path in sorted(CORE.glob("*.py")):
@@ -110,6 +110,21 @@ class CoreSceneTests(unittest.TestCase):
                             names.append(node.module)
                         for name in names:
                             self.assertFalse(forbidden.intersection(name.split(".")), f"{path.name}: {name}")
+
+    def test_checks_do_not_import_tests(self):
+        checks_dir = CORE.parent / "checks"
+        for path in sorted(checks_dir.glob("*.py")):
+            with self.subTest(module=path.stem):
+                for node in ast.walk(ast.parse(path.read_text())):
+                    if isinstance(node, (ast.Import, ast.ImportFrom)):
+                        names = [alias.name for alias in node.names]
+                        if isinstance(node, ast.ImportFrom) and node.module:
+                            names.append(node.module)
+                        for name in names:
+                            self.assertFalse(
+                                name == "playlatch.tests" or name.startswith("playlatch.tests."),
+                                f"{path.name}: {name}",
+                            )
 
     def test_metric_ray_evidence(self):
         source = make_capture()
