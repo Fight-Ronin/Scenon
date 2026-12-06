@@ -62,7 +62,7 @@ def build_room(
         if not (cap_dir / "transforms.json").is_file():
             from playlatch.adapters.video_ingest import ingest_video
             stages["ingest_video"] = ingest_video(
-                src_path, cap_dir, max_frames=72, max_edge=640, matcher="exhaustive",
+                src_path, cap_dir, max_frames=120, max_edge=960, matcher="sequential",
                 level_from_depth=level_from_depth,
             )
         else:
@@ -71,12 +71,15 @@ def build_room(
     else:
         raw_dir = src_path
 
-    # 2. Freeze (bounded envelope-only plane completion for monocular videos; full planes for LiDAR).
+    # 2. Freeze (bounded envelope-only plane + hole completion for monocular videos; full planes for LiDAR).
     frozen_dir = out / "frozen"
     use_complete_planes = "envelope" if is_video else True
+    use_complete_holes = bool(is_video)
     if not (frozen_dir / "mesh.npz").is_file():
-        adapter.freeze(raw_dir, frozen_dir, complete_holes=False, complete_planes=use_complete_planes, smooth_iters=2)
-        stages["freeze"] = {"frozen_dir": str(frozen_dir), "complete_planes": use_complete_planes}
+        adapter.freeze(raw_dir, frozen_dir, complete_holes=use_complete_holes,
+                       complete_planes=use_complete_planes, smooth_iters=2)
+        stages["freeze"] = {"frozen_dir": str(frozen_dir), "complete_planes": use_complete_planes,
+                            "complete_holes": use_complete_holes}
     else:
         stages["freeze"] = {"resumed": True, "frozen_dir": str(frozen_dir)}
 

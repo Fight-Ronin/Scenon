@@ -570,6 +570,138 @@ class TestP1P2TriageAndQA(unittest.TestCase):
         self.assertEqual(res_c["dropped_outlier_views"], 0)
         self.assertFalse(res_c["verified"])
 
+    def test_close_small_holes_and_watertight_poisson_produce_zero_boundary_edges(self):
+        from playlatch.core.surface_completion import close_small_holes, reconstruct_watertight_poisson
+
+        # 1. close_small_holes seals a 4-edge square hole on a planar grid cleanly.
+        v = np.array([
+            [0, 0, 0], [1, 0, 0], [2, 0, 0],
+            [0, 1, 0], [1, 1, 0], [2, 1, 0],
+            [0, 2, 0], [1, 2, 0], [2, 2, 0],
+        ], float) * 0.2
+        # 8 triangles covering outer ring, leaving a hole at center vertex 4 removed? Use 3x3 ring without center:
+        f = np.array([
+            [0, 1, 3], [1, 2, 5], [5, 8, 7], [7, 6, 3],
+            [1, 5, 3],
+        ], np.int32)
+        # Simpler: a cube missing 1 quad face -> exactly 1 4-edge hole!
+        cv, cf = _box_mesh([0, 0, 0], [0.4, 0.4, 0.4], subdiv=1)
+        # Drop the 2 triangles on top face (z == 0.4).
+        top_mask = (cv[cf][:, :, 2] > 0.39).all(axis=1)
+        cf_open = cf[~top_mask]
+        v_closed, f_closed, n_closed = close_small_holes(cv, cf_open, max_loop_edges=16, max_hole_radius_m=0.5)
+        self.assertEqual(n_closed, 1)
+        # Verify zero remaining boundary edges.
+        edges = np.vstack((f_closed[:, [0, 1]], f_closed[:, [1, 2]], f_closed[:, [2, 0]]))
+        _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+        self.assertTrue((counts == 2).all())
+
+        # 2. reconstruct_watertight_poisson produces a closed manifold mesh (zero boundary edges)
+        #    from depth observations of a closed synthetic room.
+        src = _SyntheticRoomSource(width=64, height=48)
+        views = [src.observation(s) for s in src.registered_stamps()]
+        pv, pf, pstats = reconstruct_watertight_poisson(views, voxel=0.15, max_voxels=200_000, smooth_iters=1)
+        self.assertEqual(pstats["method"], "poisson")
+        self.assertGreater(len(pf), 20)
+        p_edges = np.vstack((pf[:, [0, 1]], pf[:, [1, 2]], pf[:, [2, 0]]))
+        _, p_counts = np.unique(np.sort(p_edges, axis=1), axis=0, return_counts=True)
+        self.assertTrue((p_counts == 2).all())
+
+    def test_bilateral_normal_smooth_and_snap_architectural_planes(self):
+        from playlatch.core.surface_completion import bilateral_normal_smooth, snap_architectural_planes
+
+        # Build a subdivided 4m x 4m x 3m room shell with inward normals + an interior 0.6m prop box.
+        rv, rf = _box_mesh([-2.0, -2.0, 0.0], [2.0, 2.0, 3.0], subdiv=8)
+        rf = rf[:, [0, 2, 1]]  # flip inward like a room interior
+        rng = np.random.default_rng(7)
+        rv_noisy = rv + rng.normal(0.0, 0.018, size=rv.shape)
+        pv, pf = _box_mesh([-0.3, -0.3, 0.05], [0.3, 0.3, 0.65], subdiv=2)
+        v_all = np.vstack((rv_noisy, pv))
+        f_all = np.vstack((rf, pf + len(rv_noisy)))
+
+        # Floor z-RMS before refinement.
+        floor_v = np.abs(rv[:, 2]) < 1e-6
+        rms_before = float(np.sqrt(np.mean(rv_noisy[floor_v, 2] ** 2)))
+        self.assertGreater(rms_before, 0.012)
+
+        v_bi = bilateral_normal_smooth(v_all, f_all, normal_iters=4, vertex_iters=5, sigma_angle_deg=22.0)
+        v_snap, stats = snap_architectural_planes(
+            v_bi, f_all, max_planes=6, dist_tol_m=0.06, normal_cos=0.90, min_plane_area_m2=1.2, blend=0.90,
+        )
+        self.assertEqual(stats["snapped_planes"], 6)
+        rms_after = float(np.sqrt(np.mean((v_snap[:len(rv)][floor_v, 2] - np.mean(v_snap[:len(rv)][floor_v, 2])) ** 2)))
+        self.assertLess(rms_after, rms_before * 0.45)
+
+        # Interior furniture cube must remain untouched by room wall/floor plane snapping.
+        prop_shift = float(np.linalg.norm(v_snap[len(rv):] - pv, axis=1).max())
+        self.assertLess(prop_shift, 0.025)
+
+    def test_visible_priority_uv_packing_boosts_visible_texel_density(self):
+        try:
+            import xatlas  # noqa: F401
+        except ImportError:
+            self.skipTest("Optional xatlas unavailable")
+        from playlatch.core.scene_export import MeshPart
+        from playlatch.core.texture_bake import pack_uv_atlas
+
+        v, f = _box_mesh([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0], subdiv=3)
+        tri = v[f]
+        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+        part = MeshPart("RoomShell", v, f, n, np.full((len(f), 3), 160, np.uint8))
+
+        # Only +Z and +X faces (2 of 6 sides = 33% of surface area) are camera-visible.
+        vis_mask = (n[:, 2] > 0.9) | (n[:, 0] > 0.9)
+        _, stats_uniform = pack_uv_atlas([part], texture_size=256, method="xatlas")
+        uvs_prio, stats_prio = pack_uv_atlas(
+            [part], texture_size=256, method="xatlas", face_visible=[vis_mask], unseen_scale=0.15,
+        )
+        self.assertEqual(uvs_prio[0].shape, (len(f) * 3, 2))
+        self.assertTrue(np.isfinite(uvs_prio[0]).all())
+        self.assertGreater(stats_prio["visible_uv_fraction"], 0.85)
+        self.assertGreater(stats_prio["visible_px_per_meter"], stats_uniform["px_per_meter"] * 1.35)
+
+    def test_sharp_blend_eliminates_multi_view_ghosting(self):
+        from playlatch.core.capture import InMemoryCaptureSource, ViewObservation
+        from playlatch.core.scene_export import MeshPart
+        from playlatch.core.texture_bake import bake_atlas, pack_uv_atlas
+
+        # Flat wall at z=2.0 with a crisp vertical black/white step at x=0.
+        v = np.array([[-1, -1, 2], [1, -1, 2], [1, 1, 2], [-1, 1, 2]], float)
+        f = np.array([[0, 2, 1], [0, 3, 2]], np.int32)
+        n = np.array([[0, 0, -1], [0, 0, -1]], float)
+        part = MeshPart("Wall", v, f, n, np.full((2, 3), 128, np.uint8))
+        uvs, packing = pack_uv_atlas([part], texture_size=128, method="ortho")
+
+        k = np.array([[120.0, 0.0, 79.5], [0.0, 120.0, 79.5], [0.0, 0.0, 1.0]])
+        # View 0: frontal close (eye at (0, 0, 0.4), z=1.6m) with true crisp edge at u=80.
+        pose0 = np.eye(4)
+        pose0[:3, 3] = [0.0, 0.0, -0.4]
+        rgb0 = np.full((160, 160, 3), 20, np.uint8)
+        rgb0[:, 80:] = 240
+        d0 = np.full((160, 160), 1.6, np.float32)
+
+        # View 1: slightly oblique & farther (eye at (0.7, 0, -0.1), z=2.1m) with a 10px shifted ghost edge.
+        pose1 = np.eye(4)
+        pose1[:3, 3] = [-0.7, 0.0, 0.1]
+        # True projection of x=0 in View 1 is u = (-0.7 / 2.1)*120 + 79.5 = 39.5; shift by +10px -> u=50 to simulate drift.
+        rgb1 = np.full((160, 160, 3), 20, np.uint8)
+        rgb1[:, 50:] = 240
+        d1 = np.full((160, 160), 2.1, np.float32)
+
+        obs = {
+            0.0: ViewObservation(stamp=0.0, size=(160, 160), k=k, world_to_cam=pose0, rgb=rgb0, depth_m=d0),
+            1.0: ViewObservation(stamp=1.0, size=(160, 160), k=k, world_to_cam=pose1, rgb=rgb1, depth_m=d1),
+        }
+        src = InMemoryCaptureSource(obs.values(), np.eye(4))
+        atlas_soft, _ = bake_atlas([part], uvs, src, [0.0, 1.0], texture_size=128, packing=packing, sharp_blend=False)
+        atlas_sharp, st_sharp = bake_atlas([part], uvs, src, [0.0, 1.0], texture_size=128, packing=packing, sharp_blend=True)
+        atlas_ref, _ = bake_atlas([part], uvs, src, [0.0], texture_size=128, packing=packing, sharp_blend=False)
+        self.assertTrue(st_sharp["sharp_blend"])
+        err_soft = float(np.abs(atlas_soft.astype(float) - atlas_ref.astype(float)).mean())
+        err_sharp = float(np.abs(atlas_sharp.astype(float) - atlas_ref.astype(float)).mean())
+        self.assertLess(err_sharp, err_soft * 0.25)
+
 
 if __name__ == "__main__":
     unittest.main()

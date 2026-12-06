@@ -20,6 +20,7 @@ from scipy.spatial.transform import Rotation
 MONO_MODEL_URL = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx"
 MONO_MODEL_SHA256 = "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
 MONO_MODEL_CACHE = Path.home() / ".cache/playlatch/depth_anything_v2_vits.onnx"
+MONO_MODEL_BASE_CACHE = Path.home() / ".cache/playlatch/depth_anything_v2_vitb.onnx"
 
 
 @dataclass
@@ -158,9 +159,12 @@ def run_sfm(frames, sfm, matcher):
     shared = len({f.size for f in frames}) == 1
     mode = pycolmap.CameraMode.SINGLE if shared else pycolmap.CameraMode.PER_IMAGE
     reader = pycolmap.ImageReaderOptions(camera_model="SIMPLE_RADIAL")
+    extract_opts = pycolmap.FeatureExtractionOptions(num_threads=4)
+    extract_opts.sift.peak_threshold = 0.004
+    extract_opts.sift.domain_size_pooling = True
     pycolmap.extract_features(db, images, image_names=[f.name for f in frames],
                               camera_mode=mode, reader_options=reader, device=pycolmap.Device.cpu,
-                              extraction_options=pycolmap.FeatureExtractionOptions(num_threads=1))
+                              extraction_options=extract_opts)
     verification = pycolmap.TwoViewGeometryOptions()
     verification.ransac.random_seed = 0
     options = dict(device=pycolmap.Device.cpu, verification_options=verification,
@@ -168,7 +172,7 @@ def run_sfm(frames, sfm, matcher):
     if matcher == "exhaustive" or len(frames) <= 30:
         pycolmap.match_exhaustive(db, **options)
     else:
-        pairs = pycolmap.SequentialPairingOptions(overlap=10, quadratic_overlap=True)
+        pairs = pycolmap.SequentialPairingOptions(overlap=20, quadratic_overlap=True)
         pycolmap.match_sequential(db, pairing_options=pairs, **options)
     mapping = pycolmap.IncrementalPipelineOptions(min_model_size=5, random_seed=0, num_threads=1)
     reconstructions = pycolmap.incremental_mapping(db, images, models, options=mapping)
@@ -503,7 +507,11 @@ def _download_mono_model():
 
 
 def _mono_session(mono_model, required):
-    model_path = Path(mono_model).expanduser() if mono_model is not None else MONO_MODEL_CACHE
+    if mono_model is not None:
+        model_path = Path(mono_model).expanduser()
+    else:
+        base_candidate = MONO_MODEL_CACHE.with_name("depth_anything_v2_vitb.onnx")
+        model_path = base_candidate if base_candidate.is_file() else MONO_MODEL_CACHE
     cached = model_path.is_file()
     if not required and not cached:
         return None
@@ -571,45 +579,207 @@ def align_mono_inv_depth(pred, sparse_uv, sparse_z, *, min_points=8):
     return a, b, float(np.mean((fitted > 0) & (abs(y - fitted) <= .25 * fitted)))
 
 
+def _eval_tilted_inv_depth(pred, params):
+    """Evaluate regularized 4-parameter tilted inverse-depth field a*pred + b + cx*xn + cy*yn."""
+    a, b, cx, cy = params
+    h, w = pred.shape[:2]
+    inv_z = np.float32(a) * pred + np.float32(b)
+    if abs(cx) > 1e-8 or abs(cy) > 1e-8:
+        xn = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+        yn = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+        inv_z = inv_z + np.float32(cx) * xn + np.float32(cy) * yn
+    return np.where((inv_z > 1 / 12.) & (inv_z < 1 / .2), 1. / np.maximum(inv_z, 1e-6), 0.).astype(np.float32)
+
+
+def _fit_tilted_params(pred, uv, z_target, weights, init_ab, *, tilt_reg=0.35):
+    """Fit regularized 4-param (a, b, cx, cy) inverse-depth calibration removing monocular plane tilt."""
+    a0, b0 = init_ab
+    h, w = pred.shape[:2]
+    uv = np.rint(np.asarray(uv).reshape(-1, 2))
+    z_target = np.asarray(z_target, dtype=np.float64)
+    weights = np.asarray(weights, dtype=np.float64)
+    valid = (
+        np.isfinite(z_target) & (z_target > 0.15) & (z_target < 12.0)
+        & ((uv >= 0) & (uv < np.array([w, h]))).all(axis=1)
+    )
+    if int(valid.sum()) < 20:
+        return (float(a0), float(b0), 0.0, 0.0)
+    u, v = uv[valid].astype(int).T
+    d = pred[v, u].astype(np.float64)
+    y = 1.0 / z_target[valid]
+    wt = weights[valid]
+    ok = np.isfinite(d) & np.isfinite(y) & (wt > 0)
+    if int(ok.sum()) < 20:
+        return (float(a0), float(b0), 0.0, 0.0)
+    u, v, d, y, wt = u[ok], v[ok], d[ok], y[ok], wt[ok]
+    xn = (2.0 * u / max(w - 1, 1)) - 1.0
+    yn = (2.0 * v / max(h - 1, 1)) - 1.0
+    # Filter gross outliers against initial (a0, b0) fit before tilted refinement.
+    init_y = a0 * d + b0
+    inl = (init_y > 0) & (np.abs(y - init_y) <= 0.25 * np.maximum(init_y, 1e-4))
+    if int(inl.sum()) < 20:
+        return (float(a0), float(b0), 0.0, 0.0)
+    d, xn, yn, y, wt = d[inl], xn[inl], yn[inl], y[inl], wt[inl]
+    # Solve weighted ridge regression: min sum w_i (a*d + b + cx*xn + cy*yn - y)^2 + reg*(cx^2 + cy^2)
+    X = np.column_stack((d, np.ones_like(d), xn, yn))
+    sw = np.sqrt(wt)
+    Xw = X * sw[:, None]
+    yw = y * sw
+    reg = float(tilt_reg * np.sum(wt))
+    ata = Xw.T @ Xw + np.diag([0.0, 0.0, reg, reg])
+    atb = Xw.T @ yw
+    try:
+        sol = np.linalg.solve(ata, atb)
+    except np.linalg.LinAlgError:
+        return (float(a0), float(b0), 0.0, 0.0)
+    a, b, cx, cy = [float(x) for x in sol]
+    if not np.isfinite(sol).all() or a <= 0.2 * a0 or a >= 3.0 * a0:
+        return (float(a0), float(b0), 0.0, 0.0)
+    # Clamp tilt terms conservatively so depth cannot invert near borders.
+    med_y = max(float(np.median(y)), 0.1)
+    cx = float(np.clip(cx, -0.18 * med_y, 0.18 * med_y))
+    cy = float(np.clip(cy, -0.18 * med_y, 0.18 * med_y))
+    return (a, b, cx, cy)
+
+
 def _consistent_mono_maps(views, maps):
+    """Multi-view median depth refinement that suppresses monocular jitter without punching wall holes."""
     for i, (view, depth) in enumerate(zip(views, maps)):
         candidates = []
         for j, other in enumerate(views):
+            if j == i:
+                continue
             cosine = view.pose[:3, 2] @ other.pose[:3, 2]
             if cosine >= .5 and np.any(view.pose[:3, 3] != other.pose[:3, 3]):
                 candidates.append((-cosine, j))
+        neighbors = [j for _, j in sorted(candidates)[:4]]
         y, x = np.nonzero(depth)
+        if not len(x) or not neighbors:
+            yield np.rint(depth * 1000).clip(0, 65535).astype(np.uint16)
+            continue
         pixels = np.column_stack((x, y, np.ones_like(x)))
         xyz = (pixels @ np.linalg.inv(view.k).T) * depth[y, x, None]
-        observed = np.zeros(len(x), dtype=bool)
-        supported = np.zeros_like(observed)
-        for _, j in sorted(candidates)[:3]:
-            inside, z, measured = _neighbor_samples(xyz, view, views[j], views[j].k, maps[j], .2)
-            observed[inside] |= measured > 0
-            supported[inside] |= (measured > 0) & (abs(measured - z) <= np.maximum(.10, .15 * z))
-        mm = np.rint(depth * 1000).clip(0, 65535).astype(np.uint16)
-        discard = observed & ~supported
-        mm[y[discard], x[discard]] = 0
-        yield mm
+        z_self = depth[y, x].astype(np.float32)
+
+        obs_count = np.zeros(len(x), dtype=np.int16)
+        agree_count = np.zeros(len(x), dtype=np.int16)
+        contradict_count = np.zeros(len(x), dtype=np.int16)
+        # Accumulate agreeing neighbor depths (transformed back into view i's axial Z via scale ratio).
+        samples = [z_self]
+        agree_masks = [np.ones(len(x), dtype=bool)]
+        for j in neighbors:
+            inside, z_in_j, measured_j = _neighbor_samples(xyz, view, views[j], views[j].k, maps[j], .2)
+            if not inside.any():
+                continue
+            has_m = measured_j > 0
+            idx_in = np.flatnonzero(inside)[has_m]
+            if not len(idx_in):
+                continue
+            z_j = z_in_j[has_m]
+            m_j = measured_j[has_m]
+            obs_count[idx_in] += 1
+            diff = np.abs(m_j - z_j)
+            ok = diff <= np.maximum(.12, .18 * z_j)
+            bad = diff > np.maximum(.20, .28 * z_j)
+            agree_count[idx_in[ok]] += 1
+            contradict_count[idx_in[bad]] += 1
+            # Map neighbor depth discrepancy gently into view i's depth for smoothing.
+            est_i = np.full(len(x), np.nan, dtype=np.float32)
+            est_i[idx_in[ok]] = (z_self[idx_in[ok]] * (m_j[ok] / np.maximum(z_j[ok], 1e-4))).astype(np.float32)
+            samples.append(est_i)
+            am = np.zeros(len(x), dtype=bool)
+            am[idx_in[ok]] = True
+            agree_masks.append(am)
+
+        # Blend depth with agreeing neighbors via nanmedian to flatten frame-to-frame waviness.
+        stacked = np.stack(samples, axis=0)
+        with np.errstate(all="ignore"):
+            refined = np.nanmedian(stacked, axis=0)
+        refined = np.where(np.isfinite(refined) & (agree_count >= 1), refined, z_self)
+        # Only discard true flying-edge/occlusion outliers contradicted by >= 2 independent neighbors
+        # with zero agreeing support (never punch holes in walls/curtains from 1 drifted neighbor).
+        discard = (agree_count == 0) & (contradict_count >= min(2, len(neighbors))) & (obs_count >= min(2, len(neighbors)))
+        out = depth.copy()
+        out[y, x] = np.where(discard, 0.0, refined)
+        yield np.rint(out * 1000).clip(0, 65535).astype(np.uint16)
 
 
 def _mono_maps(views, visible_xyz, capture, session):
-    predictions, fits = [], []
+    raw_preds, fits, sparse_uvs, sparse_zs = [], [], [], []
     for view, xyz in zip(views, visible_xyz):
         bgr = cv2.imread(str(capture / "images" / view.frame.name))
         pred = _predict_mono_inv_depth(session, cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
-        uv = (xyz @ view.k.T)[:, :2] / xyz[:, 2:3]
-        fit = align_mono_inv_depth(pred, uv, xyz[:, 2], min_points=12)
-        predictions.append(pred)
+        uv = (xyz @ view.k.T)[:, :2] / np.maximum(xyz[:, 2:3], 1e-6) if len(xyz) else np.empty((0, 2))
+        z_s = xyz[:, 2] if len(xyz) else np.empty((0,))
+        fit = align_mono_inv_depth(pred, uv, z_s, min_points=12)
+        raw_preds.append(pred)
         fits.append(fit)
+        sparse_uvs.append(uv)
+        sparse_zs.append(z_s)
     good = [fit[:2] for fit in fits if fit is not None]
     # No successful fit means there is no evidence of metric depth in this capture.
     fallback = np.median(good, axis=0) if good else (0., 0.)
-    for i, (pred, fit) in enumerate(zip(predictions, fits)):
-        a, b = fallback if fit is None else fit[:2]
-        inv_z = np.float32(a) * pred + np.float32(b)
-        predictions[i] = np.where((inv_z > 1/12.) & (inv_z < 1/.2), 1. / np.maximum(inv_z, 1e-6), 0.)
-    yield from _consistent_mono_maps(views, predictions)
+    params = []
+    for pred, fit, uv, z_s in zip(raw_preds, fits, sparse_uvs, sparse_zs):
+        ab = fallback if fit is None else fit[:2]
+        if ab[0] <= 0:
+            params.append((0.0, 0.0, 0.0, 0.0))
+        else:
+            params.append(_fit_tilted_params(pred, uv, z_s, np.ones(len(z_s)), ab, tilt_reg=0.35))
+
+    # 2 rounds of joint multi-view consistency refinement tying overlapping frames onto one flat 3D room.
+    maps = [_eval_tilted_inv_depth(p, prm) for p, prm in zip(raw_preds, params)]
+    if good and len(views) >= 3:
+        neighbor_lists = []
+        for i, v in enumerate(views):
+            cands = []
+            for j, o in enumerate(views):
+                if j == i:
+                    continue
+                cos = float(v.pose[:3, 2] @ o.pose[:3, 2])
+                if cos >= 0.55 and np.any(v.pose[:3, 3] != o.pose[:3, 3]):
+                    cands.append((-cos, j))
+            neighbor_lists.append([j for _, j in sorted(cands)[:4]])
+
+        for _ in range(2):
+            new_params = list(params)
+            for i, (view, pred, uv_s, z_s) in enumerate(zip(views, raw_preds, sparse_uvs, sparse_zs)):
+                ab0 = params[i][:2]
+                if ab0[0] <= 0 or not neighbor_lists[i]:
+                    continue
+                h, w = pred.shape[:2]
+                gy = np.linspace(int(h * 0.08), int(h * 0.92), 12, dtype=int)
+                gx = np.linspace(int(w * 0.08), int(w * 0.92), 16, dtype=int)
+                yy, xx = np.meshgrid(gy, gx, indexing="ij")
+                g_u, g_v = xx.ravel(), yy.ravel()
+                d_cur = maps[i][g_v, g_u]
+                ok_g = d_cur > 0.25
+                if not ok_g.any():
+                    continue
+                g_u, g_v, d_cur = g_u[ok_g], g_v[ok_g], d_cur[ok_g]
+                pix = np.column_stack((g_u, g_v, np.ones_like(g_u)))
+                xyz_g = (pix @ np.linalg.inv(view.k).T) * d_cur[:, None]
+                extra_uv, extra_z, extra_w = [], [], []
+                for j in neighbor_lists[i]:
+                    inside, z_in_j, m_j = _neighbor_samples(xyz_g, view, views[j], views[j].k, maps[j], 0.25)
+                    if not inside.any():
+                        continue
+                    ok_m = (m_j > 0.25) & (np.abs(m_j - z_in_j) <= np.maximum(0.15, 0.25 * z_in_j))
+                    if not ok_m.any():
+                        continue
+                    idx_ok = np.flatnonzero(inside)[ok_m]
+                    z_est_i = d_cur[idx_ok] * (m_j[ok_m] / np.maximum(z_in_j[ok_m], 1e-4))
+                    extra_uv.append(np.column_stack((g_u[idx_ok], g_v[idx_ok])))
+                    extra_z.append(z_est_i)
+                    extra_w.append(np.full(len(idx_ok), 0.35, dtype=np.float64))
+                if extra_uv:
+                    all_uv = np.vstack([uv_s, *extra_uv]) if len(uv_s) else np.vstack(extra_uv)
+                    all_z = np.concatenate([z_s, *extra_z]) if len(z_s) else np.concatenate(extra_z)
+                    all_w = np.concatenate([np.full(len(z_s), 3.0), *extra_w]) if len(z_s) else np.concatenate(extra_w)
+                    new_params[i] = _fit_tilted_params(pred, all_uv, all_z, all_w, ab0, tilt_reg=0.40)
+            params = new_params
+            maps = [_eval_tilted_inv_depth(p, prm) for p, prm in zip(raw_preds, params)]
+    yield from _consistent_mono_maps(views, maps)
 
 
 def estimate_depth_maps(views, points, capture, depth_dir=None, depth_backend="auto", mono_model=None):

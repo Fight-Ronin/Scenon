@@ -166,21 +166,98 @@ def _shelf_layout(extents, texture_size, gutter_px):
     return lo, shelves(lo)
 
 
-def _pack_uv_xatlas(parts, *, texture_size=2048, gutter_px=4):
-    """Parameterize and pack all parts using optional xatlas for high UV fill efficiency."""
+def estimate_face_visibility(parts, source, fit_stamps, *, max_views=32, occluders=()):
+    """Fast per-face visibility mask from a strided subset of calibrated fit views.
+
+    Returns one boolean array per part indicating faces directly observed by at least one
+    camera (expanded by 1 vertex-ring so view-fringe triangles keep full UV resolution).
+    """
+    all_geom = [*parts, *occluders]
+    if not parts or fit_stamps is None or len(fit_stamps) == 0 or not any(len(p.faces) for p in parts):
+        return [np.ones(len(p.faces), dtype=bool) for p in parts]
+    vertices = np.concatenate([p.vertices for p in all_geom if len(p.faces)])
+    v_offsets = []
+    v_cur = 0
+    f_ranges = []
+    f_cur = 0
+    face_chunks = []
+    for p in all_geom:
+        n_f = len(p.faces)
+        f_ranges.append((f_cur, f_cur + n_f))
+        if n_f:
+            face_chunks.append(p.faces + v_cur)
+            v_offsets.append(v_cur)
+            v_cur += len(p.vertices)
+            f_cur += n_f
+    faces = np.concatenate(face_chunks)
+    stamps = sorted(fit_stamps)
+    selected = np.linspace(0, len(stamps) - 1, min(int(max_views), len(stamps)), dtype=int)
+    seen = np.zeros(len(faces), dtype=np.int32)
+    for idx in selected:
+        view = source.observation(stamps[idx])
+        rot = view.world_to_cam[:3, :3]
+        eye = -rot.T @ view.world_to_cam[:3, 3]
+        _, owner = depth_buffer(vertices, faces, rot, eye, view.k, view.size, 0.05)
+        hit = owner[owner >= 0]
+        if len(hit):
+            seen += np.bincount(hit, minlength=len(faces))
+
+    masks = []
+    for part, (f0, f1) in zip(parts, f_ranges[:len(parts)]):
+        if f1 <= f0:
+            masks.append(np.ones(0, dtype=bool))
+            continue
+        vis = seen[f0:f1] > 0
+        if vis.any() and not vis.all():
+            vis_verts = np.zeros(len(part.vertices), dtype=bool)
+            vis_verts[part.faces[vis].ravel()] = True
+            vis = vis | vis_verts[part.faces].any(axis=1)
+        elif not vis.any():
+            vis = np.ones(len(part.faces), dtype=bool)
+        masks.append(vis)
+    return masks
+
+
+def _pack_uv_xatlas(parts, *, texture_size=2048, gutter_px=4, face_visible=None, unseen_scale=0.15):
+    """Parameterize and pack all parts using optional xatlas for high UV fill efficiency.
+
+    When ``face_visible`` is provided (one boolean mask per part), unobserved faces are
+    passed to xatlas at ``unseen_scale`` world scale so visible interior surfaces receive
+    ~1.5-2x higher UV texel density without altering 3D geometry.
+    """
     import xatlas
 
     atlas = xatlas.Atlas()
-    non_empty = []
+    mesh_map = []
+    has_non_empty = False
+    u_scale = float(np.clip(unseen_scale, 0.05, 1.0))
+
+    def _add_submesh(part_idx, part, face_indices, scale, is_vis):
+        sub_f = part.faces[face_indices]
+        uniq_v, inv = np.unique(sub_f, return_inverse=True)
+        sub_v = np.ascontiguousarray(part.vertices[uniq_v] * scale, dtype=np.float32)
+        sub_tris = np.ascontiguousarray(inv.reshape(-1, 3), dtype=np.uint32)
+        atlas.add_mesh(sub_v, sub_tris)
+        mesh_map.append((part_idx, face_indices, is_vis))
+
     for i, part in enumerate(parts):
         if len(part.faces) == 0:
             continue
+        has_non_empty = True
+        if face_visible is not None and u_scale < 0.999:
+            vmask = np.asarray(face_visible[i], dtype=bool)
+            if len(vmask) == len(part.faces) and vmask.any() and (~vmask).any():
+                _add_submesh(i, part, np.flatnonzero(vmask), 1.0, True)
+                _add_submesh(i, part, np.flatnonzero(~vmask), u_scale, False)
+                continue
         atlas.add_mesh(
             np.ascontiguousarray(part.vertices, dtype=np.float32),
             np.ascontiguousarray(part.faces, dtype=np.uint32),
         )
-        non_empty.append(i)
-    if not non_empty:
+        is_vis = True if face_visible is None else bool(np.asarray(face_visible[i], dtype=bool).any())
+        mesh_map.append((i, np.arange(len(part.faces), dtype=np.int64), is_vis))
+
+    if not has_non_empty:
         raise ValueError("Cannot pack an atlas without faces")
     pack_opts = xatlas.PackOptions()
     pack_opts.padding = int(gutter_px)
@@ -202,18 +279,22 @@ def _pack_uv_xatlas(parts, *, texture_size=2048, gutter_px=4):
 
     raw_meshes = []
     global_max = 0.0
-    for mesh_idx, part_idx in enumerate(non_empty):
+    for mesh_idx, (part_idx, orig_faces, is_vis) in enumerate(mesh_map):
         _, indices, verts_uv = atlas[mesh_idx]
         verts_uv = np.asarray(verts_uv, dtype=np.float64)
         if len(verts_uv):
             global_max = max(global_max, float(verts_uv.max()))
-        raw_meshes.append((part_idx, np.asarray(indices, dtype=np.int64), verts_uv))
+        raw_meshes.append((part_idx, orig_faces, is_vis, np.asarray(indices, dtype=np.int64), verts_uv))
     pixel_coords = global_max > 1.01
 
-    uvs = [np.empty((0, 2), dtype=np.float32) for _ in parts]
+    uv_corners = [np.empty((len(p.faces), 3, 2), dtype=np.float32) for p in parts]
     total_uv_area = 0.0
     total_world_area = 0.0
-    for part_idx, indices, verts_uv in raw_meshes:
+    vis_uv_area = 0.0
+    vis_world_area = 0.0
+    vis_faces = 0
+    total_faces = sum(len(p.faces) for p in parts)
+    for part_idx, orig_faces, is_vis, indices, verts_uv in raw_meshes:
         part = parts[part_idx]
         if len(verts_uv):
             if pixel_coords:
@@ -223,24 +304,39 @@ def _pack_uv_xatlas(parts, *, texture_size=2048, gutter_px=4):
                 verts_uv = np.column_stack((verts_uv[:, 0] * (w / side), verts_uv[:, 1] * (h / side)))
         verts_uv = np.clip(verts_uv, 0.0, 1.0)
         corners = verts_uv[indices.ravel()].reshape(-1, 3, 2)
-        if len(corners) != len(part.faces):
-            raise RuntimeError(f"xatlas returned {len(corners)} faces for {len(part.faces)} input faces")
-        total_uv_area += float(np.abs(_cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])).sum() * 0.5)
-        tri = part.vertices[part.faces]
-        total_world_area += float(np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1).sum() * 0.5)
-        uvs[part_idx] = corners.reshape(-1, 2).astype(np.float32)
+        if len(corners) != len(orig_faces):
+            raise RuntimeError(f"xatlas returned {len(corners)} faces for {len(orig_faces)} input faces")
+        uv_a = float(np.abs(_cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])).sum() * 0.5)
+        tri = part.vertices[part.faces[orig_faces]]
+        w_a = float(np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1).sum() * 0.5)
+        total_uv_area += uv_a
+        total_world_area += w_a
+        if is_vis:
+            vis_uv_area += uv_a
+            vis_world_area += w_a
+            vis_faces += len(orig_faces)
+        uv_corners[part_idx][orig_faces] = corners.astype(np.float32)
 
+    uvs = [c.reshape(-1, 2) if len(c) else np.empty((0, 2), dtype=np.float32) for c in uv_corners]
     px_per_m = float(texture_size * np.sqrt(total_uv_area / total_world_area)) if total_world_area > 0 else 0.0
-    chart_count = int(getattr(atlas, "chart_count", len(non_empty)))
-    return uvs, dict(
+    chart_count = int(getattr(atlas, "chart_count", len(mesh_map)))
+    meta = dict(
         chart_count=chart_count,
         px_per_meter=px_per_m,
         atlas_fill_ratio=float(total_uv_area),
         packer="xatlas",
     )
+    if face_visible is not None and vis_world_area > 0:
+        meta.update(
+            visible_px_per_meter=float(texture_size * np.sqrt(vis_uv_area / vis_world_area)),
+            visible_face_fraction=round(vis_faces / max(total_faces, 1), 4),
+            visible_uv_fraction=round(vis_uv_area / max(total_uv_area, 1e-12), 4),
+        )
+    return uvs, meta
 
 
-def pack_uv_atlas(parts, *, texture_size=2048, gutter_px=4, method="ortho"):
+def pack_uv_atlas(parts, *, texture_size=2048, gutter_px=4, method="ortho",
+                  face_visible=None, unseen_scale=0.15):
     """Return corner UV arrays in face order and measured packing statistics.
 
     method: 'ortho' (deterministic 6-axis orthographic shelf packer, default),
@@ -253,7 +349,10 @@ def pack_uv_atlas(parts, *, texture_size=2048, gutter_px=4, method="ortho"):
         raise ValueError(f"Unknown UV packing method: {method!r}")
     if method in ("xatlas", "auto"):
         try:
-            return _pack_uv_xatlas(parts, texture_size=texture_size, gutter_px=gutter_px)
+            return _pack_uv_xatlas(
+                parts, texture_size=texture_size, gutter_px=gutter_px,
+                face_visible=face_visible, unseen_scale=unseen_scale,
+            )
         except ImportError:
             if method == "xatlas":
                 raise RuntimeError("method='xatlas' requires the optional 'xatlas' package (pip install xatlas)")
@@ -458,8 +557,8 @@ def bake_pbr_maps(parts, uv_per_part, atlas_rgb, *, texture_size=2048, voxel_m=0
                                  voxel_m=vox, pbr_bake_s=perf_counter() - start)
 
 
-def _sample_view(view, depth, eye, pos, normal, two_sided, rgb_sum, weight_sum, *, relaxed,
-                 depth_edge=None, linear_blend=False, exposure_gain=1.0, rgb_img=None):
+def _max_view_weight(view, depth, eye, pos, normal, two_sided, max_weight, *, relaxed,
+                     depth_edge=None, sharp_power=8, adaptive_tol=True):
     pose = view.world_to_cam
     cam = pos @ pose[:3, :3].T + pose[:3, 3]
     z = cam[:, 2]
@@ -468,23 +567,73 @@ def _sample_view(view, depth, eye, pos, normal, two_sided, rgb_sum, weight_sum, 
     cosine = np.sum(direction * normal, axis=1) / np.maximum(np.linalg.norm(direction, axis=1), 1e-20)
     cosine = np.where(two_sided, abs(cosine), cosine)
     bounds = np.array(view.size) - 1
-    min_cosine, tolerance = (0.04, 0.18) if relaxed else (0.15, 0.08)
+    min_cosine = 0.04 if relaxed else 0.15
+    ids = np.flatnonzero((z > 0.05) & (cosine > min_cosine) & ((xy >= 0) & (xy <= bounds)).all(axis=1))
+    if not len(ids):
+        return
+    pix = np.rint(xy[ids]).astype(int)
+    x, y = pix.T
+    measured = view.depth_m[y, x]
+    dist = z[ids]
+    tol = np.maximum(0.10, 0.045 * dist) if (adaptive_tol and not relaxed) else (0.18 if relaxed else 0.08)
+    ok = (dist <= depth[y, x] + 0.03) & ((measured <= 0) | (abs(dist - measured) <= tol))
+    if depth_edge is not None and not relaxed:
+        ok &= ~depth_edge[y, x]
+    ids = ids[ok]
+    if not len(ids):
+        return
+    weights = cosine[ids]**2 / (z[ids]**2 + 0.05) if relaxed else cosine[ids]**sharp_power / (z[ids]**3 + 0.01)
+    max_weight[ids] = np.maximum(max_weight[ids], weights)
+
+
+def _sample_view(view, depth, eye, pos, normal, two_sided, rgb_sum, weight_sum, *, relaxed,
+                 depth_edge=None, linear_blend=False, exposure_gain=1.0, rgb_img=None,
+                 max_weight=None, sharp_ratio=0.35, sharp_power=6, adaptive_tol=False, mesh_only=False):
+    pose = view.world_to_cam
+    cam = pos @ pose[:3, :3].T + pose[:3, 3]
+    z = cam[:, 2]
+    xy = cam[:, :2] / np.maximum(z[:, None], 0.05) * view.k.diagonal()[:2] + view.k[:2, 2]
+    direction = eye - pos
+    cosine = np.sum(direction * normal, axis=1) / np.maximum(np.linalg.norm(direction, axis=1), 1e-20)
+    cosine = np.where(two_sided, abs(cosine), cosine)
+    bounds = np.array(view.size) - 1
+    min_cosine = 0.08 if mesh_only else (0.04 if relaxed else 0.15)
     ids = np.flatnonzero((z > 0.05) & (cosine > min_cosine) & ((xy >= 0) & (xy <= bounds)).all(axis=1))
 
     def visible(pixel, distance):
         x, y = pixel.T
-        measured = view.depth_m[y, x]
-        ok = (distance <= depth[y, x] + 0.03) & ((measured <= 0) | (abs(distance - measured) <= tolerance))
-        if depth_edge is not None:
-            ok &= ~depth_edge[y, x]
+        ok = distance <= depth[y, x] + 0.03
+        if not mesh_only:
+            measured = view.depth_m[y, x]
+            if relaxed:
+                tol = np.maximum(0.45, 0.25 * distance) if adaptive_tol else 0.18
+            else:
+                tol = np.maximum(0.10, 0.045 * distance) if adaptive_tol else 0.08
+            ok &= (measured <= 0) | (abs(distance - measured) <= tol)
+            if depth_edge is not None and not (relaxed and adaptive_tol):
+                ok &= ~depth_edge[y, x]
         return ok
 
     ids = ids[visible(np.rint(xy[ids]).astype(int), z[ids])]
     if not len(ids):
         return
+    weights = (cosine[ids]**2 / (z[ids]**2 + 0.05) if (relaxed or mesh_only)
+               else cosine[ids]**sharp_power / (z[ids]**3 + 0.01))
+    if max_weight is not None and not relaxed and not mesh_only:
+        mw = max_weight[ids]
+        thresh = float(sharp_ratio) * mw
+        keep = (mw > 0) & (weights >= thresh)
+        if not keep.any():
+            return
+        ids = ids[keep]
+        weights = weights[keep]
+        mw = mw[keep]
+        # Continuous C0 feather from sharp_ratio*max_w (0) to max_w (1) prevents ghosting without hard seams.
+        ramp = np.clip((weights - float(sharp_ratio) * mw) / np.maximum((1.0 - float(sharp_ratio)) * mw, 1e-12), 0.0, 1.0)
+        ramp = np.where(weights >= 0.999 * mw, np.maximum(ramp, 1e-3), ramp)
+        weights = weights * ramp
     base = np.floor(xy[ids]).astype(int)
     frac = xy[ids] - base
-    weights = cosine[ids]**2 / (z[ids]**2 + 0.05) if relaxed else cosine[ids]**6 / (z[ids]**3 + 0.01)
     # Test each bilinear tap as well as the central depth sample so a foreground
     # silhouette cannot tint a visible background texel at a subpixel boundary.
     if rgb_img is None:
@@ -613,7 +762,7 @@ def _uv_stats(parts, uv_per_part, size):
 
 def bake_atlas(parts, uv_per_part, source, fit_stamps, *, texture_size=2048, max_views=96, gutter_px=4,
                packing=None, linear_blend=False, exposure_compensation=False, depth_edge_guard=True,
-               inpaint_unbaked=False, occluders=(), raster=None):
+               inpaint_unbaked=False, occluders=(), raster=None, sharp_blend=False, sharp_ratio=0.35):
     """Bake fit observations at texel centers.
 
     The UVs already include the packing gutter. Dilation fills all unoccupied pixels
@@ -656,18 +805,30 @@ def bake_atlas(parts, uv_per_part, source, fit_stamps, *, texture_size=2048, max
     gains = (_solve_view_exposures(views_data, pos, normal, two_sided)
              if exposure_compensation else np.ones(len(views_data), dtype=np.float64))
 
-    def sample_views(points, normals, sides, *, relaxed):
+    def sample_views(points, normals, sides, *, relaxed, mesh_only=False):
         rgb_sum = np.zeros_like(points)
         weight_sum = np.zeros(len(points), np.float32)
+        max_weight = None
+        power = 8 if sharp_blend else 6
+        if sharp_blend and not relaxed and not mesh_only and len(views_data) > 1:
+            max_weight = np.zeros(len(points), np.float32)
+            for view, depth, eye, edge in views_data:
+                for start_id in range(0, len(points), 131072):
+                    s = slice(start_id, start_id + 131072)
+                    _max_view_weight(view, depth, eye, points[s], normals[s], sides[s], max_weight[s],
+                                     relaxed=False, depth_edge=edge, sharp_power=power, adaptive_tol=True)
         for v_idx, (view, depth, eye, edge) in enumerate(views_data):
             inv_gain = 1.0 / max(float(gains[v_idx]), 1e-3)
             rgb_img = (srgb_to_linear(view.rgb).astype(np.float32) * inv_gain
                        if use_linear else view.rgb.astype(np.float32) * inv_gain)
             for start_id in range(0, len(points), 131072):
                 s = slice(start_id, start_id + 131072)
+                mw_slice = None if max_weight is None else max_weight[s]
                 _sample_view(view, depth, eye, points[s], normals[s], sides[s], rgb_sum[s], weight_sum[s],
                              relaxed=relaxed, depth_edge=edge, linear_blend=use_linear,
-                             exposure_gain=gains[v_idx], rgb_img=rgb_img)
+                             exposure_gain=gains[v_idx], rgb_img=rgb_img,
+                             max_weight=mw_slice, sharp_ratio=sharp_ratio, sharp_power=power,
+                             adaptive_tol=bool(sharp_blend), mesh_only=mesh_only)
         baked = weight_sum > 0
         avg = rgb_sum[baked] / weight_sum[baked, None]
         if use_linear:
@@ -684,6 +845,17 @@ def bake_atlas(parts, uv_per_part, source, fit_stamps, *, texture_size=2048, max
         color[missing[recovered]] = samples
         baked_flat[missing[recovered]] = True
         relaxed_count = int(recovered.sum())
+    if sharp_blend:
+        still_missing = np.flatnonzero(~baked_flat)
+        if len(still_missing):
+            mesh_rec, samples = sample_views(
+                pos[still_missing], normal[still_missing], two_sided[still_missing],
+                relaxed=True, mesh_only=True,
+            )
+            color[still_missing[mesh_rec]] = samples
+            baked_flat[still_missing[mesh_rec]] = True
+            relaxed_count += int(mesh_rec.sum())
+    missing_final = int((~baked_flat).sum())
     atlas = np.empty((texture_size, texture_size, 3), np.uint8)
     atlas[valid] = color
     if inpaint_unbaked and not baked_flat.all():
@@ -693,10 +865,13 @@ def bake_atlas(parts, uv_per_part, source, fit_stamps, *, texture_size=2048, max
     nearest = distance_transform_edt(~valid, return_distances=False, return_indices=True)
     atlas = atlas[tuple(nearest)]
     stats.update(texture_size=texture_size, valid_texels=len(pos), baked_texels=int(primary.sum()) + relaxed_count,
-                 relaxed_baked_texels=relaxed_count, fallback_texels=len(missing) - relaxed_count,
+                 relaxed_baked_texels=relaxed_count, fallback_texels=missing_final,
                  views_used=len(selected), bake_s=perf_counter() - start)
     if exposure_compensation:
         stats["exposure_gain_range"] = [round(float(gains.min()), 4), round(float(gains.max()), 4)]
+    if sharp_blend:
+        stats["sharp_blend"] = True
+        stats["sharp_ratio"] = float(sharp_ratio)
     return atlas, stats
 
 

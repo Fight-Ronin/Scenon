@@ -206,7 +206,7 @@ def fuse_depth(views, voxel=0.04, *, min_observations=2, method="tetrahedra",
         plane_filled = np.zeros_like(known)
         if complete_planes:
             plane_kwargs = (
-                dict(envelope_only=True, envelope_frac=0.92, max_extend_voxels=18)
+                dict(envelope_only=True, envelope_frac=0.86, max_extend_voxels=28, min_plane_voxels=80)
                 if complete_planes == "envelope"
                 else {}
             )
@@ -228,7 +228,8 @@ def fuse_depth(views, voxel=0.04, *, min_observations=2, method="tetrahedra",
                                          & (v >= 0) & (v < depth.shape[0]))
                     observed = depth[v[ids], u[ids]]
                     cand_free[ids[(observed > 0) & ((observed - z[ids]) > trunc)]] += 1
-                is_air = cand_free >= min_observations
+                air_votes = max(min_observations, 3) if complete_planes == "envelope" else min_observations
+                is_air = cand_free >= air_votes
                 if is_air.any():
                     air_c = cand_coords[is_air]
                     free_space[air_c[:, 0], air_c[:, 1], air_c[:, 2]] = True
@@ -346,7 +347,8 @@ def write_json(path, obj):
 
 
 def freeze_route(views, route, interval, output, raw_hashes, *, style_normals=None,
-                 complete_holes=False, complete_planes=False, smooth_iters=0):
+                 complete_holes=False, complete_planes=False, smooth_iters=0,
+                 voxel=0.04, target_faces=24000, method="tsdf"):
     """Freeze fit-only geometry and predictions from held-out camera calibration."""
     from fast_simplification import simplify
 
@@ -364,20 +366,26 @@ def freeze_route(views, route, interval, output, raw_hashes, *, style_normals=No
     print("Fit-camera checks", [(round(c["time_s"][0], 1), c["tracks"], c["median_px"])
                                 for c in checks if not c["passed"]], flush=True)
     completion = None
-    if complete_holes or complete_planes or smooth_iters > 0:
-        v, f, provenance = fuse_depth(views, method="cubes", complete_holes=complete_holes,
+    if method == "poisson":
+        v, f, pstats = surface_completion.reconstruct_watertight_poisson(
+            views, voxel=voxel, smooth_iters=smooth_iters,
+        )
+        completion = dict(complete_holes=False, complete_planes=False, smooth_iters=smooth_iters,
+                          voxel=float(voxel), target_faces=int(target_faces), **pstats)
+    elif complete_holes or complete_planes or smooth_iters > 0:
+        v, f, provenance = fuse_depth(views, voxel=voxel, method="cubes", complete_holes=complete_holes,
                                       complete_planes=complete_planes, smooth_iters=smooth_iters,
                                       return_provenance=True)
         # Face provenance belongs to the extracted surface, before decimation.
         completion = dict(complete_holes=complete_holes, complete_planes=complete_planes,
-                          smooth_iters=smooth_iters,
+                          smooth_iters=smooth_iters, voxel=float(voxel), target_faces=int(target_faces),
                           synthesized_faces=int(provenance["synthesized"].sum()),
                           filled_voxels=provenance["filled_voxels"],
                           plane_filled_voxels=provenance["plane_filled_voxels"],
                           measured_voxels=provenance["measured_voxels"],
                           free_space_voxels=provenance["free_space_voxels"])
     else:
-        v, f = fuse_depth(views, method="cubes")
+        v, f = fuse_depth(views, voxel=voxel, method="cubes")
     raw_faces = len(f)
     if complete_planes == "envelope" and completion is not None and provenance["synthesized"].any():
         # Simplify measured geometry and synthesized envelope patches separately so flat
@@ -385,9 +393,10 @@ def freeze_route(views, route, interval, output, raw_hashes, *, style_normals=No
         synth_mask = provenance["synthesized"]
         f_meas = f[~synth_mask]
         f_synth = f[synth_mask]
+        synth_budget = max(4000, int(target_faces // 5))
         parts_v, parts_f = [], []
         v_off = 0
-        for sub_f, budget in ((f_meas, 24000), (f_synth, 4000)):
+        for sub_f, budget in ((f_meas, int(target_faces)), (f_synth, synth_budget)):
             if not len(sub_f):
                 continue
             used, inv = np.unique(sub_f, return_inverse=True)
@@ -398,8 +407,10 @@ def freeze_route(views, route, interval, output, raw_hashes, *, style_normals=No
             v_off += len(sv)
         v = np.vstack(parts_v)
         f = np.vstack(parts_f)
+        v, f, closed_loops = surface_completion.close_small_holes(v, f, max_loop_edges=48, max_hole_radius_m=0.55)
+        completion["closed_boundary_holes"] = int(closed_loops)
     else:
-        v, f = simplify(v, f, target_count=min(24000, raw_faces))
+        v, f = simplify(v, f, target_count=min(int(target_faces), raw_faces))
     tri = v[f]
     normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
     norms = np.linalg.norm(normals, axis=1, keepdims=True)

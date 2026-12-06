@@ -504,7 +504,8 @@ def room_readme(marks, repair, material_note, parts, command=(), room_label="Pla
 def export(mesh, route, source: CaptureSource, selection, output, *, template, repair=False,
            overlay=None, room_prefix=None, command=(), seed_material=None, view_aliases=None,
            room_label="PlayLatch room", textured=False, texture_size=2048, pbr_maps=False,
-           exposure_align=False, inpaint_unbaked=False, uv_packer="ortho"):
+           exposure_align=False, inpaint_unbaked=False, uv_packer="ortho",
+           sharp_bake=False, prioritize_visible_uv=None):
     """Publish an in-memory mesh and calibrated route using caller-supplied Godot templates.
 
     route contains time, world_to_cam, k, size and fit_stamps. Only fit_stamps
@@ -563,15 +564,26 @@ def export(mesh, route, source: CaptureSource, selection, output, *, template, r
         bake_stats = None
         atlas = uvs = orm = normal_map = None
         if textured:
-            from .texture_bake import _rasterize, bake_atlas, bake_pbr_maps, pack_uv_atlas
+            from .texture_bake import (
+                _rasterize, bake_atlas, bake_pbr_maps, estimate_face_visibility, pack_uv_atlas,
+            )
 
-            uvs, packing = pack_uv_atlas(parts, texture_size=texture_size, method=uv_packer)
+            use_vis_uv = (uv_packer in ("xatlas", "auto")) if prioritize_visible_uv is None else bool(prioritize_visible_uv)
+            face_visible = (
+                estimate_face_visibility(parts, source, route["fit_stamps"])
+                if use_vis_uv and uv_packer in ("xatlas", "auto")
+                else None
+            )
+            uvs, packing = pack_uv_atlas(
+                parts, texture_size=texture_size, method=uv_packer, face_visible=face_visible,
+            )
             raster = _rasterize(parts, uvs, texture_size) if pbr_maps else None
             atlas, bake_stats = bake_atlas(
                 parts, uvs, source, route["fit_stamps"],
                 texture_size=texture_size, packing=packing,
                 linear_blend=exposure_align, exposure_compensation=exposure_align,
                 inpaint_unbaked=inpaint_unbaked, raster=raster,
+                sharp_blend=sharp_bake,
             )
             if pbr_maps:
                 orm, normal_map, bake_stats["pbr_maps"] = bake_pbr_maps(
