@@ -1,6 +1,6 @@
 # Scenon 整体执行计划与多 Session 协同规范
 
-2026-12-04 · 现行主计划（执行口令：`3 -> 2 -> 1`）。历史实验与调研流水账保留在 [产品方向与里程碑](product_direction_plan.md) 与 [技术调研日志](agentic_scene_authoring_research.md)。
+2026-12-06 · 现行主计划（执行口令：`3 -> 2 -> 1`，双仓隔离：私有 `dev` 在 `Fight-Ronin/Scenon-dev`，公开 `main` 在 `Fight-Ronin/Scenon`）。历史实验与调研流水账保留在 [产品方向与里程碑](product_direction_plan.md) 与 [技术调研日志](agentic_scene_authoring_research.md)。
 
 ---
 
@@ -43,10 +43,13 @@
 | Stage 0 工程与基线 | WP-0A / WP-0B / WP-0C | 已完成 | [测试环境](../scenon/tests/README.md)、[原生与竞品基线](baselines/stage0_benchmark.md)、[统一 CLI](../scenon/cli.py) |
 | Stage 1 首次交付 | WP-1A / WP-1B / WP-1S / WP-1C | 已完成 | [选区拆件与修补](../scenon/core/scene_export.py)、[可试玩工程](../scenon/templates/godot_scene/README.md)、[评分与叠加图交付](archive/tasks/WP-1S_handoff.md)、[交互选区](../scenon/core/selection_picker.py) |
 | Stage 2 编辑迁移 | WP-2A / WP-2B / WP-2D / WP-2E | 已完成 | [15/15 跨拓扑基准](archive/tasks/WP-2A_handoff.md)、[修订发布](archive/tasks/WP-2B_handoff.md)、[玩法节点迁移](archive/tasks/WP-2D_handoff.md)、[TUM RGB-D 适配](../scenon/adapters/tum_rgbd.py) |
-| 模块整理 | WP-R1 / WP-R2 | 已完成 | [核心与适配层拆分](archive/tasks/WP-R1_handoff.md)、[旧路径清理](archive/tasks/WP-R2_handoff.md) |
-| Stage 2 外部试验 | **WP-2C** | **当前里程碑，待外测** | 3 位外部开发者 × 2 个陌生房间，两种流程交叉实测。[试验手册](trials/WP-2C_protocol.md) · [记录表](trials/WP-2C_scorecard.csv) |
+| Stage 3 多模态与编辑器生态 | WP-3A ~ WP-3E / WP-4A ~ WP-4C | 已完成 | [Godot EditorPlugin](../scenon/templates/godot_scene/addons/scenon/plugin.gd)、[Blender 桥接插件](../examples/blender_addon/scenon_bridge.py)、[Polycam 适配](../scenon/adapters/polycam.py)、[表面补全](../scenon/core/surface_completion.py)、[Texture Bake 2.0](../scenon/core/texture_bake.py) |
+| Stage 4 纯 RGB 视频与闭环资产化 | WP-5A ~ WP-5D / WP-6A ~ WP-6C | 已完成 | [纯 RGB 视频接入](../scenon/adapters/video_ingest.py)（Depth Anything V2 CPU + `pycolmap`）、[跨模态基准报告](baselines/scenon_cross_modal_benchmark.md)、[资产升级与 RGB-D Verifier 2.0](../scenon/core/scene_upgrade.py)、[闭环资产化](../scenon/frontends/assetize.py) |
+| Stage 5 PBR、动态物理与 Web 展示 | WP-7A / WP-7B / WP-11 / Web Demo | 已完成 | `--pbr-maps`（ORM + 法线贴图）、`RemoteTransform3D` 动态 `RigidBody3D`（`G`/`T`）、[接触 AO 重烘焙](../scenon/core/texture_bake.py)、[GitHub Pages 在线 WebGL2 Demo](demo/index.html)、`Scenon` 品牌与包更名、双仓隔离 |
+| 模块整理 | WP-R1 / WP-R2 / 包模板化 | 已完成 | [核心与适配层拆分](archive/tasks/WP-R1_handoff.md)、[旧路径清理](archive/tasks/WP-R2_handoff.md)、Godot 模板入包、`scene_*` 泛化 |
+| Stage 2 外部试验 | **WP-2C** | **待外测（P2）** | 3 位外部开发者 × 2 个陌生房间，两种流程交叉实测。[试验手册](trials/WP-2C_protocol.md) · [记录表](trials/WP-2C_scorecard.csv) |
 
-历史环境基线为 21 项测试，最初因缺少 `scipy` / `cv2` 出现 5 个导入错误。完成环境修复与后续工作包后，制备前的全量回归为 62 项。
+历史环境基线为 21 项测试，现行全量回归已扩展至 **240+ 项**（含 AST 核心边界、跨模态重建、PBR/接触 AO、Blender 5.3 与 Godot 4.7.2 冷导入回归，GitHub Actions Python 3.12 / 3.13 双版本 CI 持续门禁）。
 
 WP-2C 的验收以人工修复与返工时间减少 ≥ 30%、关键交互零静默误绑为门槛，并记录开发者是否主动导出第二版。技术回归与自动生成的修订仅用于试前校验。
 
@@ -111,4 +114,10 @@ WP-2C 的验收以人工修复与返工时间减少 ≥ 30%、关键交互零静
 
 ## 6. 当前执行队列
 
-主试人按[外部试验手册](trials/WP-2C_protocol.md)在独立目录制备工作区并校验两套场景，按预分配顺序发放干净副本。三位开发者完成后，汇总配对人工秒数、静默误绑、拆件确认后的重开结果与实际留存选择，再判断 WP-2C 是否通过。
+- **P0（收口完成）**：合并并修复 Set-of-Mark 审计 / VLM Hero 发现 / 多视角外源对齐与壳体修补增强；补齐 `LICENSE`、`pyproject.toml` 元数据与本执行计划。
+- **P1（下一步重点）**：
+  1. 补一条零外部数据的 60 秒本地体验命令（`python -m scenon demo`）。
+  2. 使用真实手机手持拍摄的 `.mp4` 端到端实测 `ingest-video -> freeze -> export --pbr-maps -> open`，打磨真实拍摄边界并沉淀示范案例。
+  3. 跑通完整 `audit -> plan -> assetize --rebake-ao -> render-qa` 真实房间对比样板。
+- **P2（外部验证）**：按[外部试验手册](trials/WP-2C_protocol.md)开展 WP-2C 外部开发者对照试验，收集返工耗时与 UX 反馈。
+- **P3（对外发布）**：确认 P1 体验达标后，对外发布 `v0.1.0` Release 与 PyPI 包（`pip install scenon`），并完善公开仓库主页元信息。
