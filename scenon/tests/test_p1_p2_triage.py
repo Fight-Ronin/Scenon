@@ -702,6 +702,41 @@ class TestP1P2TriageAndQA(unittest.TestCase):
         err_sharp = float(np.abs(atlas_sharp.astype(float) - atlas_ref.astype(float)).mean())
         self.assertLess(err_sharp, err_soft * 0.25)
 
+    def test_anisotropic_external_alignment_recovers_aspect_drift(self):
+        from scenon.core.scene_transfer import MeshNode
+        from scenon.core.upgrade_geometry import UpgradeCandidate, align_external_candidate
+
+        # True measured cabinet box in capture space: 1.2m wide (X), 0.5m deep (Y), 0.7m tall (Z).
+        rv, rf = _box_mesh([-0.6, -0.25, 0.0], [0.6, 0.25, 0.7], subdiv=2)
+        v1_node = MeshNode(1, "Cabinet", "Cabinet", rv[rf])
+        # Floor shell at z=0.
+        fv, ff = _box_mesh([-2.0, -2.0, -0.05], [2.0, 2.0, 0.0], subdiv=2)
+        shell_node = MeshNode(0, "RoomShell", "RoomShell", fv[ff])
+
+        # Synthetic image-to-3D candidate with 16% depth/height aspect drift & rotated 45 deg.
+        cv, cf = _box_mesh([-0.5, -0.24, 0.0], [0.5, 0.24, 0.68], subdiv=2)
+        ang = np.deg2rad(45.0)
+        rot = np.array([[np.cos(ang), -np.sin(ang), 0.0], [np.sin(ang), np.cos(ang), 0.0], [0.0, 0.0, 1.0]])
+        cand = UpgradeCandidate(
+            recipe="external:cab",
+            triangles=(cv @ rot.T)[cf],
+            rgb=(160, 110, 70),
+            is_floor_standing=True,
+            is_completed_3d=True,
+            metadata={"source_glb": "dummy.glb"},
+        )
+        # Z-up capture to Y-up glTF transform (standard Scenon room frame).
+        z_to_y = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], float)
+        aligned = align_external_candidate(cand, v1_node, shell_node, {"name": "Cabinet"}, z_to_y)
+        aniso = [c for c in aligned if "-aniso" in c.recipe]
+        self.assertTrue(len(aniso) >= 1)
+        # Best aligned candidate should match the measured 1.2 x 0.5 x 0.7 m envelope tightly.
+        best_err = min(
+            float(np.abs(np.ptp(c.triangles.reshape(-1, 3), axis=0) - np.array([1.2, 0.5, 0.7])).max())
+            for c in aligned
+        )
+        self.assertLess(best_err, 0.06)
+
 
 if __name__ == "__main__":
     unittest.main()

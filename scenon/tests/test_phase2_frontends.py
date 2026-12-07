@@ -137,10 +137,14 @@ class Phase2FrontendTests(unittest.TestCase):
         fake_pred = MagicMock()
 
         def fake_predict(**kwargs):
-            # Produce a synthetic circular mask centered on the prompted point_coords[0].
+            # Produce a synthetic circular mask centered on the prompted point_coords[0] or box center.
             h, w = 96, 128
             yy, xx = np.indices((h, w))
-            cx, cy = kwargs["point_coords"][0]
+            if "point_coords" in kwargs:
+                cx, cy = kwargs["point_coords"][0]
+            else:
+                x0, y0, x1, y1 = kwargs["box"]
+                cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
             m = ((xx - cx) ** 2 + (yy - cy) ** 2) <= 14 ** 2
             return np.stack([m, m]), np.array([0.95, 0.50]), None
 

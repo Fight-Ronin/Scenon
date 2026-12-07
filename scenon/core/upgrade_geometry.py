@@ -412,29 +412,69 @@ def align_external_candidate(candidate, v1_node, shell_node, part, capture_to_gl
     tree = cKDTree(samples)
     measured = measured[::max(1, int(np.ceil(len(measured) / 2048)))]
     base_yaw = np.arctan2(axis[1], axis[0]) - np.arctan2(src_axis[1], src_axis[0])
-    for quarter in range(4):
-        initial = base_yaw + quarter * np.pi / 2
+    obb_rot = np.column_stack((axis, np.array([-axis[1], axis[0]])))
+
+    def _emit_candidate(tag, lin_local, shift_vec, scale_val, yaw_val, extra_meta=None):
+        sim3 = np.eye(4)
+        sim3[:3, :3] = basis.T @ lin_local @ basis
+        sim3[:3, 3] = _to_world(shift_vec, basis)
+        world = candidate.triangles @ sim3[:3, :3].T + sim3[:3, 3]
+        aligned_gltf = capture_to_gltf @ sim3 @ np.linalg.inv(capture_to_gltf)
+        alignment = dict(mode="auto_sim3", scale=float(scale_val), yaw_deg=float(np.rad2deg(yaw_val)),
+                         translation_m=sim3[:3, 3].tolist(), grounded=bool(grounded),
+                         M_gltf=aligned_gltf.tolist())
+        if extra_meta:
+            alignment.update(extra_meta)
+        candidates.append(replace(candidate, recipe=f"{candidate.recipe}@{tag}",
+                                  triangles=world, is_floor_standing=grounded,
+                                  metadata={**(candidate.metadata or {}), "alignment": alignment}))
+
+    # Search 8 evenly spaced yaw angles (every 45 deg) + bounded anisotropic box-fit
+    # so image-to-3D assets with mild aspect-ratio drift align tightly without free-space spill.
+    aniso_added = 0
+    for step_idx in range(8):
+        deg = step_idx * 45
+        initial = base_yaw + step_idx * (np.pi / 4.0)
         for fit, scale in scales:
+            if fit == "height" and (step_idx % 2 == 1):
+                continue
             xy = center - origin @ _yaw_matrix(initial).T * scale
             dz = floor - bottom * scale if grounded else top - local[:, 2].max() * scale
             yaw, shift = _refine_horizontal(tree, measured, initial, scale, np.array([*xy, dz]))
             key = np.array([scale, np.cos(yaw), np.sin(yaw), *shift])
-            if any(np.allclose(key, old, rtol=0, atol=1e-5) for old in transforms):
+            if any(np.allclose(key, old, rtol=0, atol=1e-4) for old in transforms):
                 continue
             transforms.append(key)
             local_rotation = np.eye(3)
             local_rotation[:2, :2] = _yaw_matrix(yaw)
-            sim3 = np.eye(4)
-            sim3[:3, :3] = basis.T @ local_rotation @ basis * scale
-            sim3[:3, 3] = _to_world(shift, basis)
-            world = candidate.triangles @ sim3[:3, :3].T + sim3[:3, 3]
-            aligned_gltf = capture_to_gltf @ sim3 @ np.linalg.inv(capture_to_gltf)
-            alignment = dict(mode="auto_sim3", scale=float(scale), yaw_deg=float(np.rad2deg(yaw)),
-                             translation_m=sim3[:3, 3].tolist(), grounded=bool(grounded),
-                             M_gltf=aligned_gltf.tolist())
-            candidates.append(replace(candidate, recipe=f"{candidate.recipe}@yaw{quarter * 90}-{fit}",
-                                      triangles=world, is_floor_standing=grounded,
-                                      metadata={**(candidate.metadata or {}), "alignment": alignment}))
+            _emit_candidate(f"yaw{deg}-{fit}", local_rotation * scale, shift, scale, yaw)
+
+            if fit == "footprint" and height > 1e-6 and target_height > 1e-6 and aniso_added < 8:
+                rot_xy = local[:, :2] @ _yaw_matrix(yaw).T
+                proj_obb = rot_xy @ obb_rot
+                sw_r = float(np.ptp(proj_obb[:, 0]))
+                sh_r = float(np.ptp(proj_obb[:, 1]))
+                if sw_r > 1e-5 and sh_r > 1e-5:
+                    s_x = float(np.clip(w / sw_r, 0.72 * scale, 1.32 * scale))
+                    s_y = float(np.clip(h / sh_r, 0.72 * scale, 1.32 * scale))
+                    s_z = float(np.clip(target_height / height, 0.72 * scale, 1.32 * scale))
+                    if max(abs(s_x / scale - 1.0), abs(s_y / scale - 1.0), abs(s_z / scale - 1.0)) >= 0.04:
+                        aniso_2d = obb_rot @ np.diag([s_x, s_y]) @ obb_rot.T
+                        lin_loc = np.eye(3)
+                        lin_loc[:2, :2] = aniso_2d @ _yaw_matrix(yaw)
+                        lin_loc[2, 2] = s_z
+                        scaled_loc = local @ lin_loc.T
+                        c_xy = 0.5 * (scaled_loc[:, :2].min(axis=0) + scaled_loc[:, :2].max(axis=0))
+                        shift_a = np.array([
+                            center[0] - c_xy[0],
+                            center[1] - c_xy[1],
+                            (floor - scaled_loc[:, 2].min()) if grounded else (top - scaled_loc[:, 2].max()),
+                        ])
+                        _emit_candidate(
+                            f"yaw{deg}-aniso", lin_loc, shift_a, float(np.cbrt(s_x * s_y * s_z)), yaw,
+                            extra_meta=dict(mode="auto_aniso", scale_xyz=[round(s_x, 4), round(s_y, 4), round(s_z, 4)]),
+                        )
+                        aniso_added += 1
     return candidates
 
 

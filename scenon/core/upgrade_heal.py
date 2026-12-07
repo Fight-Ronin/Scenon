@@ -53,7 +53,8 @@ def _triangles_to_gltf_buffers(tris_capture, rgb_u8, capture_to_gltf, pivot_gltf
     return pos, norm, col, idx, pivot_gltf
 
 
-def _carve_shell_leftovers(out_doc, out_binary, shell_node, upgraded_3d_tris, capture_to_gltf):
+def _carve_shell_leftovers(out_doc, out_binary, shell_node, upgraded_3d_tris, capture_to_gltf,
+                           *, carve_radius=0.14):
     """Remove occluded back-shell fragments of upgraded 3D parts left inside RoomShell.
 
     Preserves all floor triangles, all neighboring geometry, and all existing vertex/UV/material
@@ -65,9 +66,15 @@ def _carve_shell_leftovers(out_doc, out_binary, shell_node, upgraded_3d_tris, ca
     tf = np.asarray(capture_to_gltf, float)
     inv_tf = np.linalg.inv(tf)
 
-    # Precompute KD-trees and local Z bounds for each upgraded 3D candidate.
+    # Precompute KD-trees, per-part carve radius, and local Z bounds for each upgraded 3D candidate.
     carvers = []
-    for cand_tris in upgraded_3d_tris:
+    for item in upgraded_3d_tris:
+        if isinstance(item, tuple):
+            cand_tris, rad = item
+        else:
+            cand_tris, rad = item, float(carve_radius)
+        if rad <= 0.0:
+            continue
         pts_cap = cand_tris.reshape(-1, 3)
         centers_cap = cand_tris.mean(axis=1)
         mids_cap = 0.5 * (cand_tris + np.roll(cand_tris, -1, axis=1)).reshape(-1, 3)
@@ -75,9 +82,11 @@ def _carve_shell_leftovers(out_doc, out_binary, shell_node, upgraded_3d_tris, ca
         loc = _to_local(pts_cap, basis)
         z_bot = float(loc[:, 2].min())
         z_top = float(loc[:, 2].max())
-        xy_lo = loc[:, :2].min(axis=0) - 0.14
-        xy_hi = loc[:, :2].max(axis=0) + 0.14
-        carvers.append((cKDTree(samples), z_bot, z_top, xy_lo, xy_hi))
+        xy_lo = loc[:, :2].min(axis=0) - rad
+        xy_hi = loc[:, :2].max(axis=0) + rad
+        carvers.append((cKDTree(samples), z_bot, z_top, xy_lo, xy_hi, rad))
+    if not carvers:
+        return 0
 
     shell_mesh_idx = out_doc["nodes"][shell_node.index]["mesh"]
     # Compute RoomShell's world transform in glTF space.
@@ -123,19 +132,19 @@ def _carve_shell_leftovers(out_doc, out_binary, shell_node, upgraded_3d_tris, ca
         d_xy = np.sum(cent_loc[:, :2] * n_xy, axis=1)
 
         drop = np.zeros(len(faces), bool)
-        for tree, z_bot, z_top, xy_lo, xy_hi in carvers:
+        for tree, z_bot, z_top, xy_lo, xy_hi, rad in carvers:
             cand_mask = (
                 (cent_loc[:, 2] > z_bot + 0.035)
-                & (cent_loc[:, 2] < z_top + 0.08)
+                & (cent_loc[:, 2] < z_top + min(0.08, rad))
                 & (cent_loc[:, 0] >= xy_lo[0]) & (cent_loc[:, 0] <= xy_hi[0])
                 & (cent_loc[:, 1] >= xy_lo[1]) & (cent_loc[:, 1] <= xy_hi[1])
-                & ~((cent_loc[:, 2] <= z_bot + 0.06) & (fn_z >= 0.80))
+                & ~((cent_loc[:, 2] <= z_bot + 0.10) & (fn_z >= 0.65))
             )
             ids = np.flatnonzero(cand_mask)
             if not len(ids):
                 continue
             dists, _ = tree.query(cent_cap[ids])
-            hit_ids = ids[dists <= 0.14]
+            hit_ids = ids[dists <= rad]
             if not len(hit_ids):
                 continue
             # Protect continuous architectural walls (>= 0.6 m^2 of coplanar vertical surface
@@ -367,6 +376,158 @@ def _heal_floor_under_part(shell_node, upgraded_tris_capture, capture_to_gltf):
     # Keep only the top two upward-facing triangles so it adds 2 clean walkable faces
     top_tris = patch_local[2:4]
     return _to_world(top_tris, basis)
+
+
+def _seal_carved_shell_holes(out_doc, out_binary, shell_node, upgraded_part_infos, capture_to_gltf):
+    """Seal open boundary-edge holes left in RoomShell behind upgraded full-3D parts.
+
+    Welds UV-seam-split vertices on RoomShell primitive 0, traces open boundary loops inside
+    each upgraded part's expanded bounding box, and seals each loop with a color-matched fan
+    using colors sampled directly from RoomShell's own 4K baseColor atlas along the boundary
+    vertices. Zero triangles can ever protrude outside the actual hole boundary.
+    """
+    if not upgraded_part_infos or shell_node is None:
+        return 0
+    tf = np.asarray(capture_to_gltf, float)
+    inv_tf = np.linalg.inv(tf)
+    shell_mesh_idx = out_doc["nodes"][shell_node.index]["mesh"]
+    prims = out_doc["meshes"][shell_mesh_idx]["primitives"]
+    if not prims or prims[0].get("mode", 4) != 4 or "POSITION" not in prims[0].get("attributes", {}):
+        return 0
+    prim0 = prims[0]
+
+    # Compute RoomShell world transform.
+    world_mats = {}
+
+    def _walk(idx, parent):
+        w = parent @ _transform(out_doc["nodes"][idx])
+        world_mats[idx] = w
+        for ch in out_doc["nodes"][idx].get("children", []):
+            _walk(ch, w)
+
+    for root in out_doc["scenes"][out_doc.get("scene", 0)].get("nodes", []):
+        _walk(root, np.eye(4))
+    shell_world = world_mats.get(shell_node.index, np.eye(4))
+    shell_to_cap = inv_tf @ shell_world
+    shell_tf = tf if np.allclose(shell_world, np.eye(4)) else np.linalg.inv(shell_world) @ tf
+
+    pos_local = _candidate_array(out_doc, out_binary, prim0["attributes"]["POSITION"])
+    pos_cap = pos_local @ shell_to_cap[:3, :3].T + shell_to_cap[:3, 3]
+    if "indices" in prim0:
+        faces = _candidate_array(out_doc, out_binary, prim0["indices"]).ravel().astype(np.int64).reshape(-1, 3)
+    else:
+        faces = np.arange(len(pos_cap), dtype=np.int64).reshape(-1, 3)
+    if len(faces) < 16:
+        return 0
+
+    # Sample RoomShell baseColor atlas at each original vertex's UV (fallback: warm neutral).
+    vert_rgb = np.full((len(pos_cap), 3), (170, 162, 146), dtype=np.uint8)
+    mat_idx = prim0.get("material")
+    if mat_idx is not None and "TEXCOORD_0" in prim0.get("attributes", {}):
+        pbr = out_doc.get("materials", [])[mat_idx].get("pbrMetallicRoughness", {})
+        tex_info = pbr.get("baseColorTexture")
+        if tex_info is not None:
+            img_idx = out_doc["textures"][tex_info["index"]]["source"]
+            img_meta = out_doc["images"][img_idx]
+            if "bufferView" in img_meta:
+                from io import BytesIO
+                bv = out_doc["bufferViews"][img_meta["bufferView"]]
+                raw_img = bytes(out_binary[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]])
+                atlas = np.asarray(Image.open(BytesIO(raw_img)).convert("RGB"))
+                ah, aw = atlas.shape[:2]
+                uvs = _candidate_array(out_doc, out_binary, prim0["attributes"]["TEXCOORD_0"])
+                px = np.clip(np.rint(uvs[:, 0] * (aw - 1)).astype(int), 0, aw - 1)
+                py = np.clip(np.rint(uvs[:, 1] * (ah - 1)).astype(int), 0, ah - 1)
+                vert_rgb = atlas[py, px]
+
+    # Weld vertices by 0.5 mm quantized 3D position so xatlas UV seam splits don't look like holes.
+    q = np.rint(pos_cap * 2000.0).astype(np.int64)
+    _, inv_idx = np.unique(q, axis=0, return_inverse=True)
+    n_welded = int(inv_idx.max()) + 1
+    wpos = np.zeros((n_welded, 3), float)
+    wpos[inv_idx] = pos_cap
+    wrgb = np.zeros((n_welded, 3), np.uint8)
+    wrgb[inv_idx] = vert_rgb
+    wf = inv_idx[faces]
+
+    all_e = np.vstack([wf[:, [0, 1]], wf[:, [1, 2]], wf[:, [2, 0]]])
+    u = np.minimum(all_e[:, 0], all_e[:, 1])
+    v = np.maximum(all_e[:, 0], all_e[:, 1])
+    keys = u * (n_welded + 1) + v
+    _, idx_first, counts = np.unique(keys, return_index=True, return_counts=True)
+    bnd_e = all_e[idx_first[counts == 1]]
+    if not len(bnd_e):
+        return 0
+    mid = 0.5 * (wpos[bnd_e[:, 0]] + wpos[bnd_e[:, 1]])
+
+    fan_tris = []
+    fan_cols = []
+    for cand_tris, eye_w in upgraded_part_infos:
+        p_lo, p_hi = cand_tris.min(axis=(0, 1)), cand_tris.max(axis=(0, 1))
+        near = ((mid >= p_lo - 0.35) & (mid <= p_hi + 0.35)).all(axis=1)
+        near_e = bnd_e[near]
+        if len(near_e) < 4:
+            continue
+        adj = {}
+        for a, b in near_e:
+            a, b = int(a), int(b)
+            adj.setdefault(a, []).append(b)
+            adj.setdefault(b, []).append(a)
+        visited = set()
+        for start in list(adj):
+            if start in visited:
+                continue
+            loop = [start]
+            visited.add(start)
+            cur = start
+            while True:
+                nxts = [x for x in adj.get(cur, []) if x not in visited]
+                if not nxts:
+                    break
+                cur = nxts[0]
+                visited.add(cur)
+                loop.append(cur)
+            if len(loop) < 4:
+                continue
+            # Only seal genuine closed (or nearly closed) loops — skip open outer room rims.
+            if loop[0] not in adj.get(loop[-1], []) and float(np.linalg.norm(wpos[loop[0]] - wpos[loop[-1]])) > 0.35:
+                continue
+            pts = wpos[loop]
+            cent = pts.mean(axis=0)
+            if eye_w is not None:
+                vdir = cent - eye_w
+                vnorm = float(np.linalg.norm(vdir))
+                if vnorm > 1e-6:
+                    cent = cent + 0.06 * (vdir / vnorm)
+            loop_rgb = wrgb[loop].astype(float)
+            # Filter out dark black pixels (e.g. old piano edge) when computing the hole fill color.
+            lum = loop_rgb.mean(axis=1)
+            bright = loop_rgb[lum >= max(45.0, float(np.percentile(lum, 50)))]
+            center_col = np.median(bright, axis=0) if len(bright) else np.median(loop_rgb, axis=0)
+            for i in range(len(loop)):
+                j = (i + 1) % len(loop)
+                p0, p1 = pts[i], pts[j]
+                tri = np.array([p0, p1, cent])
+                if eye_w is not None:
+                    n = np.cross(tri[1] - tri[0], tri[2] - tri[0])
+                    if float(np.dot(n, eye_w - cent)) < 0.0:
+                        tri = tri[[0, 2, 1]]
+                # Blend local boundary edge color with bright wall median so wall/rug zones match locally.
+                edge_c = 0.5 * (loop_rgb[i] + loop_rgb[j])
+                tri_c = 0.65 * edge_c + 0.35 * center_col if edge_c.mean() >= 65.0 else center_col
+                fan_tris.append(tri)
+                fan_cols.append(tuple(int(np.rint(np.clip(x, 0, 255))) for x in tri_c))
+
+    if not fan_tris:
+        return 0
+    fan_arr = np.asarray(fan_tris, float)
+    shell_mat = _vertex_color_material(out_doc, prim0.get("material"))
+    pos_b, norm_b, col_b, idx_b, _ = _triangles_to_gltf_buffers(
+        fan_arr, fan_cols, shell_tf, pivot_gltf=np.zeros(3)
+    )
+    prim = _append_primitive(out_doc, out_binary, pos_b, norm_b, col_b, idx_b, shell_mat)
+    out_doc["meshes"][shell_mesh_idx]["primitives"].append(prim)
+    return int(len(fan_arr))
 
 
 def _sample_floor_color(patch_tris, shell_node, obs_views, fallback=(165, 148, 126)):

@@ -262,4 +262,192 @@ def plan_room(
     return plan
 
 
+def discover_hero_parts_vlm(
+    frozen_dir: str | Path,
+    source,
+    *,
+    max_parts: int = 3,
+    sample_views: int = 6,
+    output_dir: str | Path | None = None,
+    api_key: str | None = None,
+    model: str = "gpt-4o",
+    api_base: str | None = None,
+    timeout_s: float = 90.0,
+) -> dict:
+    """Use OpenAI Vision directly on calibrated room views to locate standalone hero furniture.
+
+    Ideal for watertight Poisson rooms where floor/wall-touching furniture merges into one
+    connected surface: returns clean PascalCase names, best unclipped fit_stamp, and pixel
+    (box_xyxy, seed_xy) prompts ready for SAM2 multi-view segmentation.
+    """
+    from io import BytesIO
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY")
+    if not key:
+        raise RuntimeError("discover_hero_parts_vlm requires OPENAI_API_KEY in .env or environment")
+    base = (api_base or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+    url = _validate_http_url(f"{base}/chat/completions")
+
+    frozen = Path(frozen_dir)
+    with np.load(frozen / "prediction.npz") as pred_data:
+        fit_stamps = np.asarray(pred_data["fit_stamps"], dtype=float)
+    # Prefer wide-shot room views (larger median depth) over close-ups of floor/speakers,
+    # then select up to sample_views angularly diverse frames.
+    cand_idx = np.unique(np.linspace(0, len(fit_stamps) - 1, min(24, len(fit_stamps)), dtype=int))
+    scored_views = []
+    for ci in cand_idx:
+        st = float(fit_stamps[int(ci)])
+        obs = source.observation(st)
+        d = obs.depth_m
+        valid_d = d[d > 0.1]
+        med_d = float(np.median(valid_d)) if len(valid_d) else 0.0
+        rot = obs.world_to_cam[:3, :3]
+        fwd = rot[2]  # camera +Z forward direction in world coords
+        scored_views.append((med_d, st, obs, fwd))
+    scored_views.sort(key=lambda x: x[0], reverse=True)
+    # Keep top half widest views, then greedily pick angularly diverse viewpoints.
+    wide_pool = scored_views[: max(int(sample_views) * 2, 10)]
+    chosen_v = [wide_pool[0]]
+    rest = wide_pool[1:]
+    while len(chosen_v) < int(sample_views) and rest:
+        best_next = min(rest, key=lambda c: max(float(c[3] @ ch[3]) for ch in chosen_v))
+        chosen_v.append(best_next)
+        rest.remove(best_next)
+    views = [(st, obs) for _, st, obs, _ in sorted(chosen_v, key=lambda x: x[1])]
+
+    prompt = (
+        f"You are a 3D game-level technical director selecting the top {max_parts} standalone HERO furniture "
+        "pieces from a calibrated indoor room capture for high-detail 3D asset replacement.\n"
+        f"You are given {len(views)} numbered camera views (view_index 0..{len(views) - 1}). "
+        "Each image has a thin cyan 10x10 normalized coordinate grid labeled 0.1..0.9 along X (left->right) and Y (top->bottom) "
+        "so you can read EXACT box_norm and seed_norm coordinates directly from the grid!\n"
+        "Selection rules:\n"
+        f"- Pick up to {max_parts} DISTINCT major furniture pieces (e.g. Armchair, GrandPiano, Sofa, CoffeeTable, TvCabinet, Credenza).\n"
+        "- For each piece, pick the single view_index where that piece is MOST COMPLETELY VISIBLE (least clipped by image borders, least occluded).\n"
+        "- Never pick walls, floors, ceilings, curtains, rugs, doors, windows, or tiny clutter (cups, slippers, remote controls).\n"
+        "- Read coordinates carefully from the cyan 0.1..0.9 gridlines printed on each image:\n"
+        "  * box_norm: [x0, y0, x1, y1] tight bounding box around the entire piece in that view.\n"
+        "  * seed_norm: [x, y] an unmistakable interior point on the main body of the piece (strictly inside box_norm).\n"
+        "- tier: 'cloud_img23d' for complex sculpted/upholstered furniture (sofa, armchair, piano, fireplace stove, coffee table with legs) "
+        "or 'parametric_rebake' for simple boxy cabinets/ottomans.\n"
+        "Return strict JSON: {\"items\": [{\"name\": \"...\", \"view_index\": 0, \"tier\": \"cloud_img23d\", "
+        "\"priority\": 1, \"box_norm\": [x0, y0, x1, y1], \"seed_norm\": [x, y], \"rationale\": \"...\"}]}."
+    )
+
+    content: list[dict] = [{"type": "text", "text": prompt}]
+    for v_idx, (st, obs) in enumerate(views):
+        w, h = obs.size
+        grid_im = Image.fromarray(obs.rgb.copy())
+        gdraw = ImageDraw.Draw(grid_im)
+        for step in range(1, 10):
+            gx = int(round(w * step / 10.0))
+            gy = int(round(h * step / 10.0))
+            gdraw.line([(gx, 0), (gx, h)], fill=(70, 225, 245), width=1)
+            gdraw.line([(0, gy), (w, gy)], fill=(70, 225, 245), width=1)
+            gdraw.rectangle([gx - 12, 2, gx + 12, 14], fill=(15, 20, 28))
+            gdraw.text((gx - 10, 2), f".{step}", fill=(120, 245, 255))
+            gdraw.rectangle([2, gy - 6, 22, gy + 6], fill=(15, 20, 28))
+            gdraw.text((3, gy - 6), f".{step}", fill=(120, 245, 255))
+        buf = BytesIO()
+        grid_im.save(buf, format="JPEG", quality=88)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        content.append({"type": "text", "text": f"View {v_idx} (t={st:.2f}s, {w}x{h}):"})
+        content.append({
+            "type": "image_url",
+            "image_url": {"url": f"data:image/jpeg;base64,{b64}", "detail": "high"},
+        })
+
+    payload = dict(
+        model=model,
+        temperature=0.1,
+        response_format={"type": "json_object"},
+        messages=[{"role": "user", "content": content}],
+    )
+    resp = _json_request(url, headers={"Authorization": f"Bearer {key}"}, payload=payload, timeout_s=timeout_s)
+    choices = resp.get("choices") or []
+    if not choices:
+        raise RuntimeError(f"OpenAI VLM response missing choices: {resp}")
+    parsed = json.loads(choices[0].get("message", {}).get("content", ""))
+
+    items: list[dict] = []
+    for idx_e, entry in enumerate(sorted(parsed.get("items") or [], key=lambda x: int(x.get("priority", 999))), start=1):
+        vi = int(entry.get("view_index", -1))
+        if not (0 <= vi < len(views)):
+            continue
+        st, obs = views[vi]
+        w, h = obs.size
+        bn = entry.get("box_norm") or [0.2, 0.2, 0.8, 0.8]
+        sn = entry.get("seed_norm") or [0.5 * (bn[0] + bn[2]), 0.5 * (bn[1] + bn[3])]
+        x0 = int(np.clip(round(float(bn[0]) * w), 0, w - 2))
+        y0 = int(np.clip(round(float(bn[1]) * h), 0, h - 2))
+        x1 = int(np.clip(round(float(bn[2]) * w), x0 + 2, w - 1))
+        y1 = int(np.clip(round(float(bn[3]) * h), y0 + 2, h - 1))
+        sx = int(np.clip(round(float(sn[0]) * w), x0 + 1, x1 - 1))
+        sy = int(np.clip(round(float(sn[1]) * h), y0 + 1, y1 - 1))
+        tier = str(entry.get("tier", "cloud_img23d")).strip().lower()
+        if tier not in VALID_TIERS:
+            tier = "cloud_img23d"
+        items.append(dict(
+            proposal_id=idx_e,
+            name=str(entry.get("name") or f"Hero{idx_e}"),
+            tier=tier,
+            priority=int(entry.get("priority", idx_e)),
+            rationale=str(entry.get("rationale") or ""),
+            view_index=vi,
+            fit_stamp=st,
+            box_xyxy=[x0, y0, x1, y1],
+            seed_xy=[sx, sy],
+        ))
+        if len(items) >= int(max_parts):
+            break
+
+    items = _dedupe_names(items)
+    overview_path = None
+    if output_dir is not None:
+        out_root = Path(output_dir)
+        out_root.mkdir(parents=True, exist_ok=True)
+        palette = [(255, 195, 40), (65, 225, 140), (75, 185, 255), (255, 105, 145), (195, 130, 255)]
+        tiles = []
+        for vi, (st, obs) in enumerate(views):
+            im = Image.fromarray(obs.rgb.copy())
+            draw = ImageDraw.Draw(im)
+            draw.rectangle([0, 0, 175, 20], fill=(18, 22, 30))
+            draw.text((5, 3), f"View {vi}  t={st:.2f}s", fill=(235, 240, 250))
+            for it in items:
+                if it["view_index"] != vi:
+                    continue
+                col = palette[(it["proposal_id"] - 1) % len(palette)]
+                x0, y0, x1, y1 = it["box_xyxy"]
+                sx, sy = it["seed_xy"]
+                draw.rectangle([x0, y0, x1, y1], outline=col, width=3)
+                draw.rectangle([x0, max(0, y0 - 18), min(im.width, x0 + 150), max(18, y0)], fill=col)
+                draw.text((x0 + 4, max(1, y0 - 16)), f"#{it['proposal_id']} {it['name']}", fill=(15, 18, 24))
+                draw.ellipse([sx - 5, sy - 5, sx + 5, sy + 5], fill=(255, 45, 45), outline=(255, 255, 255))
+            tiles.append(im)
+        tw, th = tiles[0].size
+        cols = 3 if len(tiles) >= 5 else 2
+        rows = (len(tiles) + cols - 1) // cols
+        sheet = Image.new("RGB", (tw * cols, th * rows), (24, 28, 36))
+        for i, t_im in enumerate(tiles):
+            sheet.paste(t_im, ((i % cols) * tw, (i // cols) * th))
+        overview_path = out_root / "vlm_discovery_overview.png"
+        sheet.save(overview_path)
+
+    plan = dict(
+        schema_version=1,
+        capture=getattr(source, "capture_id", None) or frozen.parent.name,
+        frozen_dir=str(frozen),
+        planner=f"openai_vlm_direct:{model}",
+        budget_cloud_calls=int(max_parts),
+        counts={t: sum(1 for it in items if it["tier"] == t) for t in VALID_TIERS},
+        overview_png=str(overview_path) if overview_path else None,
+        items=items,
+    )
+    if output_dir is not None:
+        (Path(output_dir) / "vlm_hero_plan.json").write_text(json.dumps(plan, indent=2, allow_nan=False) + "\n")
+    return plan
+
+
 plan_scene = plan_room

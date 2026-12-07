@@ -181,6 +181,7 @@ def build_room(
                     cutout_dir=seg_root,
                     work_dir=out / f"assetize_{tag}",
                     publish=True,
+                    rebake_ao=True,
                     template=adapter.TEMPLATE,
                     room_prefix=adapter.ROOM_PREFIX,
                 )

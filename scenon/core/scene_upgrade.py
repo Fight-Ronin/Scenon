@@ -61,6 +61,7 @@ from .upgrade_heal import (
     _heal_footprint_shadows,
     _merge_candidate,
     _sample_floor_color,
+    _seal_carved_shell_holes,
     _triangles_to_gltf_buffers,
     _unit_vectors,
     _vertex_color_material,
@@ -139,6 +140,118 @@ def _score_candidate(candidate: UpgradeCandidate, v1_nodes, target_idx, part, re
         score=round(float(score), 4),
         metadata=candidate.metadata or {},
     )
+
+
+def _apply_local_delta(candidate: UpgradeCandidate, basis: np.ndarray, capture_to_gltf: np.ndarray,
+                       *, d_xy=(0.0, 0.0), d_z=0.0, dyaw_rad=0.0, scale_xyz=(1.0, 1.0, 1.0)) -> UpgradeCandidate:
+    """Apply a small bounded pose/scale perturbation around a candidate's base center."""
+    pts_loc = _to_local(candidate.triangles.reshape(-1, 3), basis)
+    anchor_loc = np.array([
+        0.5 * (pts_loc[:, 0].min() + pts_loc[:, 0].max()),
+        0.5 * (pts_loc[:, 1].min() + pts_loc[:, 1].max()),
+        pts_loc[:, 2].min(),
+    ])
+    lin_loc = np.eye(3)
+    lin_loc[:2, :2] = _yaw_matrix(dyaw_rad) @ np.diag([scale_xyz[0], scale_xyz[1]])
+    lin_loc[2, 2] = scale_xyz[2]
+    shift_loc = anchor_loc + np.array([d_xy[0], d_xy[1], d_z]) - anchor_loc @ lin_loc.T
+
+    delta_cap = np.eye(4)
+    delta_cap[:3, :3] = basis.T @ lin_loc @ basis
+    delta_cap[:3, 3] = _to_world(shift_loc, basis)
+    new_tris = candidate.triangles @ delta_cap[:3, :3].T + delta_cap[:3, 3]
+
+    meta = copy.deepcopy(candidate.metadata or {})
+    align = meta.get("alignment")
+    if align and "M_gltf" in align:
+        delta_gltf = capture_to_gltf @ delta_cap @ np.linalg.inv(capture_to_gltf)
+        old_m = np.asarray(align["M_gltf"], float)
+        align["M_gltf"] = (delta_gltf @ old_m).tolist()
+        align["mode"] = "calibrated_multiview"
+    return replace(candidate, triangles=new_tris, metadata=meta)
+
+
+def _refine_external_multiview(candidate: UpgradeCandidate, entry: dict, v1_nodes, target_idx, part,
+                               reference, obs_views, capture_to_gltf):
+    """Coordinate-descent pose & bounded scale refinement directly minimizing multi-view depth + free-space error."""
+    basis = _up_basis(capture_to_gltf)
+    best_cand, best_entry = candidate, entry
+
+    def _obj(e):
+        # Hinge penalty on free-space above 6% so refinement never shrinks an already-safe
+        # asset out of coverage just to squeeze 3% -> 0.1% free space.
+        fs_tot = float(e["tot_fs_violation_ratio"])
+        fs_ext = float(e["ext_fs_violation_ratio"])
+        fs_pen = 0.30 * fs_tot + 2.80 * max(0.0, fs_tot - 0.06) + 0.90 * max(0.0, fs_ext - 0.15)
+        rec_term = 0.70 * min(float(e["recall"]), 0.78)
+        prec_term = 0.45 * min(float(e["precision"]), 0.92)
+        return (
+            (2.0 if e["accepted"] else 0.0)
+            + 0.40 * float(e["depth_agree_ratio"])
+            + 0.35 * float(e["silhouette_iou"])
+            + rec_term
+            + prec_term
+            - fs_pen
+        )
+
+    best_val = _obj(best_entry)
+    steps = [
+        ("s_all", (0.82, 0.91, 1.12, 1.26, 1.40)),
+        ("dx", (-0.28, -0.14, 0.14, 0.28)),
+        ("dy", (-0.28, -0.14, 0.14, 0.28)),
+        ("dz", (-0.16, -0.08, 0.08, 0.16)),
+        ("yaw", (-np.deg2rad(24.0), -np.deg2rad(14.0), -np.deg2rad(7.0),
+                 np.deg2rad(7.0), np.deg2rad(14.0), np.deg2rad(24.0))),
+        ("sx", (0.84, 0.92, 1.10, 1.24, 1.38)),
+        ("sy", (0.84, 0.92, 1.10, 1.24, 1.38)),
+        ("sz", (0.84, 0.92, 1.10, 1.24)),
+        ("dx", (-0.10, -0.05, 0.05, 0.10)),
+        ("dy", (-0.10, -0.05, 0.05, 0.10)),
+        ("dz", (-0.06, 0.06)),
+        ("yaw", (-np.deg2rad(5.0), np.deg2rad(5.0))),
+        ("sx", (0.92, 1.08, 1.16)),
+        ("sy", (0.92, 1.08, 1.16)),
+        ("sz", (0.92, 1.08, 1.16)),
+        ("dx", (-0.05, 0.05)),
+        ("dy", (-0.05, 0.05)),
+    ]
+
+    improved = False
+    for kind, vals in steps:
+        step_best = None
+        for val in vals:
+            kw = {}
+            if kind == "s_all":
+                kw["scale_xyz"] = (val, val, val)
+            elif kind == "dx":
+                kw["d_xy"] = (val, 0.0)
+            elif kind == "dy":
+                kw["d_xy"] = (0.0, val)
+            elif kind == "dz":
+                kw["d_z"] = val
+            elif kind == "yaw":
+                kw["dyaw_rad"] = val
+            elif kind == "sx":
+                kw["scale_xyz"] = (val, 1.0, 1.0)
+            elif kind == "sy":
+                kw["scale_xyz"] = (1.0, val, 1.0)
+            elif kind == "sz":
+                kw["scale_xyz"] = (1.0, 1.0, val)
+            trial = _apply_local_delta(best_cand, basis, capture_to_gltf, **kw)
+            t_entry = _score_candidate(trial, v1_nodes, target_idx, part, reference, obs_views,
+                                       capture_to_gltf=capture_to_gltf)
+            t_val = _obj(t_entry)
+            if t_val > best_val + 1e-4 and (step_best is None or t_val > step_best[0]):
+                step_best = (t_val, trial, t_entry)
+        if step_best is not None:
+            best_val, best_cand, best_entry = step_best
+            improved = True
+    if not improved:
+        return None
+    base_name = candidate.recipe.split("+mvref")[0]
+    best_cand = replace(best_cand, recipe=f"{base_name}+mvref")
+    best_entry = dict(best_entry, recipe=best_cand.recipe)
+    return best_entry, best_cand
 
 
 def _render_upgrade_overlay(v2_glb, selection, source: CaptureSource, upgraded_names, out_png, capture_to_gltf):
@@ -556,6 +669,7 @@ def upgrade_room(
     floor_standing_tris = []
     floor_patches_tris = []
     floor_colors = []
+    seal_part_infos = []
 
     for part in selected_parts:
         name = part["name"]
@@ -586,6 +700,34 @@ def upgrade_room(
         for cand in candidates:
             entry = _score_candidate(cand, v1_nodes, target_idx, part, reference, obs_views, capture_to_gltf=transform)
             scored.append((entry, cand))
+        scored.sort(key=lambda pair: pair[0]["score"], reverse=True)
+
+        # Camera-calibrated multi-view refinement on the top external GLB candidates (by score
+        # and by primary-view silhouette recall) so small pose or aspect-ratio mismatches align
+        # tightly without missing the true yaw orientation or violating free space.
+        ext_all = [
+            pair for pair in scored
+            if pair[0]["recipe"].startswith("external:") and (pair[1].metadata or {}).get("source_glb")
+        ]
+        ext_by_recall = sorted(
+            (p for p in ext_all if p[0]["precision"] >= 0.55),
+            key=lambda p: (p[0]["recall"], p[0]["silhouette_iou"]),
+            reverse=True,
+        )
+        ext_top = []
+        seen_recipes = set()
+        for pair in ext_all[:2] + ext_by_recall[:2]:
+            rec = pair[0]["recipe"]
+            if rec not in seen_recipes:
+                seen_recipes.add(rec)
+                ext_top.append(pair)
+        ext_top = ext_top[:4]
+        for base_entry, base_cand in ext_top:
+            refined = _refine_external_multiview(
+                base_cand, base_entry, v1_nodes, target_idx, part, reference, obs_views, transform,
+            )
+            if refined is not None:
+                scored.append(refined)
         scored.sort(key=lambda pair: pair[0]["score"], reverse=True)
 
         if diagnose_dir is not None and scored:
@@ -651,7 +793,18 @@ def upgrade_room(
                     out_doc["nodes"][node_idx]["matrix"] = rel_tf.T.ravel().tolist()
             upgraded_names.add(name)
             if winner_cand.is_completed_3d:
-                upgraded_3d_tris.append(winner_cand.triangles)
+                # When v1_node already captured most of the part's full height (not a thin top slab),
+                # use a tight 3 cm carve radius so we clean overlapping scan slivers without chewing
+                # a halo into adjacent walls or rugs.
+                basis_u = _up_basis(transform)
+                v1_z = _to_local(v1_node.triangles.reshape(-1, 3), basis_u)[:, 2]
+                c_z = _to_local(winner_cand.triangles.reshape(-1, 3), basis_u)[:, 2]
+                v1_h = float(v1_z.max() - v1_z.min()) if len(v1_z) else 0.0
+                c_h = float(c_z.max() - c_z.min()) if len(c_z) else 0.0
+                rad = 0.03 if (c_h > 1e-3 and v1_h >= 0.55 * c_h) else 0.14
+                upgraded_3d_tris.append((winner_cand.triangles, rad))
+                eye0 = (-obs_views[0][1].world_to_cam[:3, :3].T @ obs_views[0][1].world_to_cam[:3, 3]) if obs_views else None
+                seal_part_infos.append((winner_cand.triangles, eye0))
             if winner_cand.is_floor_standing:
                 floor_standing_tris.append(winner_cand.triangles)
             if heal_floor and winner_cand.is_floor_standing and shell_node is not None:
@@ -672,6 +825,11 @@ def upgrade_room(
     carved_shell_faces = _carve_shell_leftovers(
         out_doc, out_binary, shell_node, upgraded_3d_tris, transform
     )
+    sealed_hole_faces = (
+        _seal_carved_shell_holes(out_doc, out_binary, shell_node, seal_part_infos, transform)
+        if heal_floor and seal_part_infos and shell_node is not None
+        else 0
+    )
     healed_shadow_texels = (
         _heal_footprint_shadows(out_doc, out_binary, shell_node, floor_standing_tris, transform)
         if heal_shadows else 0
@@ -682,10 +840,10 @@ def upgrade_room(
         shell_gltf_idx = shell_node.index
         shell_mesh_idx = out_doc["nodes"][shell_gltf_idx]["mesh"]
         shell_mat = _vertex_color_material(out_doc, out_doc["meshes"][shell_mesh_idx]["primitives"][0].get("material"))
-        patch_tris = np.concatenate(floor_patches_tris)
         # Keep RoomShell's existing origin (compensating for any non-identity RoomShell world transform)
         shell_world = world_mats.get(shell_gltf_idx, np.eye(4))
         shell_tf = transform if np.allclose(shell_world, np.eye(4)) else np.linalg.inv(shell_world) @ transform
+        patch_tris = np.concatenate(floor_patches_tris)
         pos, norm, col, idx, _ = _triangles_to_gltf_buffers(
             patch_tris, floor_colors, shell_tf, pivot_gltf=np.zeros(3)
         )
@@ -709,6 +867,7 @@ def upgrade_room(
         carved_shell_faces=carved_shell_faces,
         healed_shadow_texels=healed_shadow_texels,
         healed_floor_faces=healed_floor_faces,
+        sealed_hole_faces=sealed_hole_faces,
         elapsed_s=round(perf_counter() - t0, 3),
         parts=part_reports,
     )

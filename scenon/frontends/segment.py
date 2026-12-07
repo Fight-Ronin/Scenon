@@ -316,7 +316,39 @@ class SAM2Backend:
             predictor.set_image(np.ascontiguousarray(view.rgb))
             masks, scores, _ = predictor.predict(**kwargs)
         best = int(np.argmax(scores))
-        return _largest_component_containing(masks[best] > 0.0, point_xy)
+        if box_xyxy is not None and len(masks) > 1:
+            # When a bounding box prompt is provided, prefer the high-confidence mask whose
+            # extent matches the whole boxed object rather than a sub-part (e.g. cushion only).
+            bx0, by0, bx1, by1 = [float(v) for v in box_xyxy]
+            b_area = max(1.0, (bx1 - bx0) * (by1 - by0))
+            max_sc = float(np.max(scores))
+            best_comb = -1.0
+            for mi in range(len(masks)):
+                if float(scores[mi]) < 0.72 * max_sc:
+                    continue
+                m_i = masks[mi] > 0.0
+                if not m_i.any():
+                    continue
+                ys_i, xs_i = np.nonzero(m_i)
+                ix0, iy0 = max(bx0, float(xs_i.min())), max(by0, float(ys_i.min()))
+                ix1, iy1 = min(bx1, float(xs_i.max())), min(by1, float(ys_i.max()))
+                inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+                m_box_a = max(1.0, float((xs_i.max() - xs_i.min()) * (ys_i.max() - ys_i.min())))
+                box_iou = inter / max(1.0, b_area + m_box_a - inter)
+                comb = float(scores[mi]) * (0.45 + 0.55 * box_iou)
+                if comb > best_comb:
+                    best_comb = comb
+                    best = mi
+        chosen = _largest_component_containing(masks[best] > 0.0, point_xy)
+        # Close enclosed interior holes (e.g. pillow/plush toy sitting on an armchair seat)
+        # while keeping exterior gaps between table/chair legs completely transparent.
+        if chosen.any():
+            from scipy.ndimage import binary_fill_holes
+            filled = binary_fill_holes(chosen)
+            hole_area = int((filled & ~chosen).sum())
+            if hole_area <= int(0.28 * int(chosen.sum())):
+                chosen = filled
+        return chosen
 
     def propagate_views(self, views: Sequence[ViewObservation], seed_index: int, seed_mask: np.ndarray,
                         *, seed_points_3d: np.ndarray | None = None) -> list[np.ndarray]:
@@ -350,13 +382,13 @@ class SAM2Backend:
                 masks.append(np.zeros((h, w), bool))
                 continue
             vis_uv = np.column_stack((u[vis], v[vis])).astype(float)
-            # Prompt SAM2 with the projected bounding box + central positive point.
-            center = np.median(vis_uv, axis=0)
+            # Prompt SAM2 with the tight projected 3D bounding box (box-only avoids single-point
+            # sub-part bias so multi-material furniture keeps both legs and cushions intact).
             x0, y0 = np.percentile(vis_uv, 2, axis=0)
             x1, y1 = np.percentile(vis_uv, 98, axis=0)
-            box = [max(0.0, float(x0) - 4.0), max(0.0, float(y0) - 4.0),
-                   min(float(w - 1), float(x1) + 4.0), min(float(h - 1), float(y1) + 4.0)]
-            masks.append(self.segment_view(vw, point_xy=tuple(center), box_xyxy=box))
+            box = [max(0.0, float(x0) - 6.0), max(0.0, float(y0) - 6.0),
+                   min(float(w - 1), float(x1) + 6.0), min(float(h - 1), float(y1) + 6.0)]
+            masks.append(self.segment_view(vw, point_xy=None, box_xyxy=box))
         return masks
 
 
@@ -592,6 +624,14 @@ def auto_select_from_arrays(
         normal_filter=None,
         editable_material=True,
     )
+    # Record a calibrated depth_margin when monocular depth differs by > 4 cm from the
+    # smoothed watertight mesh inside the segmented object, preventing partial shell leftovers.
+    seed_depth_buf = seed_depth
+    seed_hit = outline_mask & (seed_view.depth_m > 0) & np.isfinite(seed_depth_buf) & (seed_depth_buf > 0)
+    if int(seed_hit.sum()) >= 30:
+        p75_err = float(np.percentile(np.abs(seed_view.depth_m[seed_hit] - seed_depth_buf[seed_hit]), 75))
+        if p75_err > 0.05:
+            part_entry["depth_margin"] = round(float(np.clip(p75_err * 1.35, 0.08, 0.22)), 3)
 
     cap_id = capture_id or (existing_selection or {}).get("capture") or "capture"
     if existing_selection is not None:
@@ -605,18 +645,38 @@ def auto_select_from_arrays(
 
     # Choose the best unclipped primary view plus up to 3 angularly-diverse unclipped sibling views
     # for multi-image-to-3D cloud generation (e.g. Meshy multi-image-to-3d).
-    def _border_clips(m: np.ndarray) -> int:
+    def _mask_quality(m: np.ndarray) -> tuple[int, float, float]:
         if not m.any():
-            return 4
+            return 4, 0.0, 1.0
         ys, xs = np.nonzero(m)
         h_m, w_m = m.shape[:2]
-        return int(xs.min() <= 3) + int(xs.max() >= w_m - 4) + int(ys.min() <= 3) + int(ys.max() >= h_m - 4)
+        n_clip = int(xs.min() <= 3) + int(xs.max() >= w_m - 4) + int(ys.min() <= 3) + int(ys.max() >= h_m - 4)
+        bw = max(1.0, float(xs.max() - xs.min() + 1))
+        bh = max(1.0, float(ys.max() - ys.min() + 1))
+        contours, _ = cv2.findContours(m.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if contours:
+            cnt = max(contours, key=cv2.contourArea)
+            hull_a = max(1.0, float(cv2.contourArea(cv2.convexHull(cnt))))
+            solidity = float(m.sum()) / hull_a
+        else:
+            solidity = 0.0
+        return n_clip, min(1.0, solidity), bh / bw
 
     mask_areas = [int(m.sum()) for m in view_masks]
-    clips = [_border_clips(m) for m in view_masks]
+    quals = [_mask_quality(m) for m in view_masks]
+    clips = [q[0] for q in quals]
+    solidities = [q[1] for q in quals]
+    aspects = [q[2] for q in quals]
+    # Keep the explicitly selected unclipped seed view as the primary cutout whenever it is
+    # well-resolved, so a closer sub-part crop (e.g. cushion without legs) never overrides it.
     cutout_scores = [float(mask_areas[i]) * (0.30 ** clips[i]) for i in range(len(obs_views))]
-    best_i = max(range(len(obs_views)), key=lambda i: cutout_scores[i])
+    if clips[seed_idx] == 0 and mask_areas[seed_idx] >= 3000:
+        best_i = seed_idx
+    else:
+        best_i = max(range(len(obs_views)), key=lambda i: cutout_scores[i])
     best_area = max(mask_areas[best_i], 1)
+    best_sol = solidities[best_i]
+    best_asp = aspects[best_i]
     has_unclipped = any(c == 0 and mask_areas[i] >= 400 for i, c in enumerate(clips))
 
     def _view_dir(vw: ViewObservation) -> np.ndarray:
@@ -632,8 +692,10 @@ def auto_select_from_arrays(
     eligible = [
         i for i in range(len(obs_views))
         if i != best_i
-        and mask_areas[i] >= max(400, int(0.30 * best_area))
+        and mask_areas[i] >= max(400, int(0.45 * best_area))
         and (not has_unclipped or clips[i] == 0)
+        and solidities[i] >= max(0.35, best_sol - 0.10)
+        and (0.70 * best_asp <= aspects[i] <= 1.45 * best_asp)
     ]
     while len(selected_cutout_ids) < 4 and eligible:
         # Greedy farthest-viewpoint selection maximizing minimum viewing angle separation.
@@ -747,6 +809,54 @@ def auto_select_part(
         output_dir=output_dir, capture_id=capture_id or default_cap,
         existing_selection=existing_selection,
     )
+
+
+def save_cutouts_preview(part_cutouts: dict[str, Sequence[str | Path]], output_png: str | Path,
+                         *, thumb_size: int = 220) -> Path:
+    """Render a compact visual QA contact sheet of multi-view RGBA cutouts per part on a checkerboard."""
+    rows = []
+    max_cols = max((len(paths) for paths in part_cutouts.values()), default=0)
+    if not max_cols:
+        raise ValueError("No cutout images supplied for preview")
+    pad = 10
+    header_h = 26
+    # Subtle checkerboard background so alpha-channel edge cleanliness is immediately visible.
+    yy, xx = np.indices((thumb_size, thumb_size))
+    checker = np.where(((yy // 16) + (xx // 16)) % 2 == 0, 215, 185).astype(np.uint8)
+    checker_bg = Image.fromarray(np.repeat(checker[..., None], 3, axis=2), mode="RGB")
+
+    for name, paths in part_cutouts.items():
+        row_w = max_cols * (thumb_size + pad) + pad
+        row_h = header_h + thumb_size + pad
+        row = Image.new("RGB", (row_w, row_h), (24, 28, 36))
+        draw = ImageDraw.Draw(row)
+        draw.text((pad, 6), f"{name}  ({len(paths)} view{'s' if len(paths) != 1 else ''})", fill=(245, 235, 140))
+        for ci, p in enumerate(paths):
+            with Image.open(p) as im:
+                rgba = im.convert("RGBA")
+                scale = min((thumb_size - 8) / max(rgba.width, 1), (thumb_size - 8) / max(rgba.height, 1))
+                nw = max(1, int(round(rgba.width * scale)))
+                nh = max(1, int(round(rgba.height * scale)))
+                rgba = rgba.resize((nw, nh), Image.Resampling.LANCZOS)
+            tile = checker_bg.copy()
+            tile.paste(rgba, ((thumb_size - nw) // 2, (thumb_size - nh) // 2), rgba)
+            ox = pad + ci * (thumb_size + pad)
+            row.paste(tile, (ox, header_h))
+            draw.rectangle([ox, header_h, ox + 56, header_h + 16], fill=(20, 24, 32))
+            draw.text((ox + 4, header_h + 2), f"view {ci + 1}", fill=(220, 235, 255))
+        rows.append(row)
+
+    total_w = max(r.width for r in rows)
+    total_h = sum(r.height for r in rows)
+    sheet = Image.new("RGB", (total_w, total_h), (24, 28, 36))
+    y = 0
+    for r in rows:
+        sheet.paste(r, (0, y))
+        y += r.height
+    out = Path(output_png)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+    return out
 
 
 from scenon.core import selection_picker as _selection_picker
