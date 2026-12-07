@@ -2,7 +2,7 @@ name: Deploy Scenon Web Demo
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
     paths:
       - "docs/demo/**"
       - ".github/workflows/pages.yml"

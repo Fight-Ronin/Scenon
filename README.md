@@ -108,13 +108,3 @@ Measured end-to-end on real captures with cold Godot 4.7.2 imports and Blender 5
 | [docs](docs/README.md) | Architecture plans, cross-modal benchmark report, and showcase gallery |
 
 Local captures and frozen outputs live under `outputs/scenon/`; local engine builds live under `outputs/tools/` (both gitignored).
-
----
-
-## ReSTIR-GS Archive
-
-The legacy ReSTIR-GS renderer (previous `main` at `e43b80d`) is permanently archived on branch [`legacy/restir-gs`](https://github.com/Fight-Ronin/Scenon/tree/legacy/restir-gs) and annotated tag `archive/restir-gs`. Open it beside this checkout:
-
-```sh
-git worktree add --detach ../ReSTIR-GS-legacy legacy/restir-gs
-```
