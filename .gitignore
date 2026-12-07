@@ -7,6 +7,7 @@ build/
 dist/
 
 outputs/
+experimental/
 .env
 
 # Ephemeral agent last-message capture files
