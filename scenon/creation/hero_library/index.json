@@ -1,0 +1,197 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "id": "sofa_plush_01",
+      "class": "sofa",
+      "styles": [
+        "genshin"
+      ],
+      "file": "sofa_plush_01.glb",
+      "span_xyz": [
+        2.127168893814087,
+        0.9361364841461182,
+        0.8697839975357056
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "4029a426e266030848e27f46454c64427f1eaee0caf4725a1dece2305c32e85b"
+    },
+    {
+      "id": "armchair_oak_01",
+      "class": "armchair",
+      "styles": [
+        "genshin"
+      ],
+      "file": "armchair_oak_01.glb",
+      "span_xyz": [
+        0.8489999771118164,
+        0.9361364841461182,
+        0.8537214994430542
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "91fc01ffc55350c73f40265fbd9059c1dfea75bc0df425282cce616ec67fb0f2"
+    },
+    {
+      "id": "dining_chair_01",
+      "class": "chair",
+      "styles": [
+        "genshin"
+      ],
+      "file": "dining_chair_01.glb",
+      "span_xyz": [
+        0.47999998927116394,
+        0.9390000104904175,
+        0.5484933257102966
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "f77982b935cef0a0a20df384b67fc549c6ba71c4552558ebd81e5f20359db1bf"
+    },
+    {
+      "id": "dining_table_01",
+      "class": "table",
+      "styles": [
+        "genshin"
+      ],
+      "file": "dining_table_01.glb",
+      "span_xyz": [
+        1.6200000047683716,
+        0.7649999856948853,
+        0.8700000047683716
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "35552f49ec06b8aef79d29f0a00d90709adf345cc0ee40b1b8bf71c6d88eabb8"
+    },
+    {
+      "id": "side_table_01",
+      "class": "side_table",
+      "styles": [
+        "genshin"
+      ],
+      "file": "side_table_01.glb",
+      "span_xyz": [
+        0.546999990940094,
+        0.5580000281333923,
+        0.546999990940094
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "9e1873dd2c4a796f38cd6872f3e0e036529194bb5ee7ddc4d8c94466d14f8d18"
+    },
+    {
+      "id": "chest_wood_01",
+      "class": "chest",
+      "styles": [
+        "genshin"
+      ],
+      "file": "chest_wood_01.glb",
+      "span_xyz": [
+        0.6056722402572632,
+        0.3596400022506714,
+        0.36800000071525574
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "ced3a00dd8ead58d8f46789ca605befdb6a429341d19e8b22ddf9272c1494f55"
+    },
+    {
+      "id": "cabinet_tall_01",
+      "class": "cabinet",
+      "styles": [
+        "genshin"
+      ],
+      "file": "cabinet_tall_01.glb",
+      "span_xyz": [
+        0.9599999785423279,
+        1.8381600379943848,
+        0.5619862079620361
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "9b47a90e41cc70918b9efccebfec7f61fd72e5015f8da4c099909059a829f181"
+    },
+    {
+      "id": "lamp_floor_01",
+      "class": "lamp",
+      "styles": [
+        "genshin"
+      ],
+      "file": "lamp_floor_01.glb",
+      "span_xyz": [
+        0.461956650018692,
+        1.6799999475479126,
+        0.4620000123977661
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "cf3edc7921039877277496bd1d9096f269cc796b1429717c1689a55965f76d21"
+    },
+    {
+      "id": "plant_potted_01",
+      "class": "plant",
+      "styles": [
+        "genshin"
+      ],
+      "file": "plant_potted_01.glb",
+      "span_xyz": [
+        0.9095398187637329,
+        1.1845051050186157,
+        0.8462139368057251
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "5be6447e234386848dde8469dd6494d6b8011c55ed84a00fa3908b292935313f"
+    },
+    {
+      "id": "sideboard_low_01",
+      "class": "cabinet",
+      "styles": [
+        "genshin"
+      ],
+      "file": "sideboard_low_01.glb",
+      "span_xyz": [
+        1.399999976158142,
+        0.5799999833106995,
+        0.4399999976158142
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "6bc62d0b14a69a1a40e87a984b10aa98b3ed76fd6114881003cb95b222ee519c"
+    },
+    {
+      "id": "sofa_compact_01",
+      "class": "sofa",
+      "styles": [
+        "genshin"
+      ],
+      "file": "sofa_compact_01.glb",
+      "span_xyz": [
+        1.4501689672470093,
+        0.8414455652236938,
+        0.8697839975357056
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "4b4311decad5f11a1622205eda720e24734ed1c8841a7f20b6085992e7869da3"
+    },
+    {
+      "id": "side_table_rect_01",
+      "class": "side_table",
+      "styles": [
+        "genshin"
+      ],
+      "file": "side_table_rect_01.glb",
+      "span_xyz": [
+        0.550000011920929,
+        0.5400000214576721,
+        0.44999998807907104
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "ff282e18aa6646a43bedf56abc0aec79b02dbfd091e4b277271443da86145007"
+    }
+  ]
+}

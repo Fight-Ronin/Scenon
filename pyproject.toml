@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scenon"
-version = "0.1.0"
-description = "Author, upgrade, and revise editable Godot scenes from RGB-D and video captures."
+version = "8.7.0"
+description = "Turn videos or photos into playable, editable Godot worlds across six visual styles."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -14,7 +14,7 @@ dependencies = [
     "numpy>=1.26,<3",
     "opencv-python-headless>=4.8,<6",
     "trimesh==5.2.2",
-    "Pillow>=10",
+    "pillow>=10.1",
     "scipy>=1.10,<2",
 ]
 
@@ -24,28 +24,34 @@ Repository = "https://github.com/Fight-Ronin/Scenon"
 Demo = "https://fight-ronin.github.io/Scenon/"
 
 [project.optional-dependencies]
-repair = ["pycolmap>=4.2,<5", "scikit-image==0.26.0", "fast-simplification==0.2.0"]
+# Compatibility for existing CI jobs that still install .[repair].
+repair = ["scenon[all,dev]"]
+dev = ["pytest>=9,<10"]
+world = ["manifold3d==4.0.0", "fast-simplification==0.2.0"]
 video = ["pycolmap>=4.2,<5", "onnxruntime>=1.18"]
-all = ["pycolmap>=4.2,<5", "scikit-image==0.26.0", "fast-simplification==0.2.0", "onnxruntime>=1.18"]
+all = ["manifold3d==4.0.0", "pycolmap>=4.2,<5", "fast-simplification==0.2.0", "onnxruntime>=1.18"]
 
 [project.scripts]
 scenon = "scenon.cli:main"
+scenon-designer = "scenon.world.studio.designer:main"
+
+[tool.setuptools]
+# Only the explicit package-data patterns below belong in the wheel.
+include-package-data = false
 
 [tool.setuptools.packages.find]
-include = ["scenon", "scenon.adapters", "scenon.core", "scenon.checks",
-           "scenon.frontends", "scenon.templates", "scenon.tests"]
+include = ["scenon", "scenon.intent", "scenon.world", "scenon.world.blender",
+           "scenon.world.ports", "scenon.world.studio", "scenon.creation", "scenon.creation.hero_library",
+           "scenon.creation.endfield_hero_library",
+           "scenon.create", "scenon.delivery", "scenon.adapters", "scenon.core", "scenon.style"]
 
 [tool.setuptools.package-data]
-scenon = ["requirements*.txt", "reference/*.json", "README.md"]
-"scenon.checks" = ["*.gd", "*.sh"]
-"scenon.templates" = [
-    "godot_scene/*.in",
-    "godot_scene/*.gd",
-    "godot_scene/*.gdshader",
-    "godot_scene/*.tscn",
-    "godot_scene/*.tres",
-    "godot_scene/README.md",
-    "godot_scene/addons/scenon/*.cfg",
-    "godot_scene/addons/scenon/*.gd",
-]
-"scenon.tests" = ["README.md"]
+"scenon.creation.hero_library" = ["*.glb", "index.json"]
+"scenon.creation.endfield_hero_library" = ["*.glb", "index.json"]
+"scenon.delivery" = ["templates/*.gd", "templates/*.gdshader", "templates/Walk.tscn", "templates/project.godot"]
+"scenon.world" = ["templates/*", "author.txt"]
+"scenon.world.ports" = ["*.cs", "*.gd", "*.md"]
+"scenon.world.studio" = ["Studio.tscn", "main.gd", "dual.gd", "project.godot"]
+
+[tool.pytest.ini_options]
+testpaths = ["scenon/tests", "tools"]

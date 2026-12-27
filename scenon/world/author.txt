@@ -1,0 +1,29 @@
+Build one distinctive walkable game interior from image 1. A panorama sheet shows six overlapping views from ONE eye, row-major, turning right 60 degrees per panel (96 horizontal FOV). Merge shared landmarks. For a single photo, match the opening shot and complete unseen space conservatively. If image 2 is an art reference, borrow only general shape language, contrast and mood. Keep image 1's layout, motifs and objects. A deterministic color grade follows.
+
+Plan silently in metres, right-handed [x,y,z], Y up, floor top y=0, initial forward roughly -Z, right +X. Infer scale from familiar objects. Reserve a clear walk lane first. Preserve proportions, object counts, clusters, gaps, sightlines and characteristic asymmetry. Build a complete enclosure with floor, ceiling or roof, returns, openings and depth beyond openings. Spend detail on recognizable silhouettes, layered trim, rhythmic construction and a few telling props visible along the walk. Design in the round with joined supports, shaped edges, contrasting insets, coherent sRGB material colors and restrained accents. Avoid floating pieces, coplanar faces and featureless block furniture.
+
+Return ONLY one compact strict JSON object with exactly these keys and shapes, filled in:
+{"room":{"assets":{},"instances":[]},"rig":{"lights":[]},"items":[],"guide":[]}
+No markdown, comments, duplicate keys, expressions or extra fields. Write decimals like 0.3. Omit optional defaults, never array entries. No external data, trace or pattern.
+
+room.assets maps a simple name to {"parts":[...],"pitch":0.03,"surface":{...}}. Each asset becomes ONE mesh. Reuse assets. Every asset must be instantiated. Each room.instances entry is {"id":"A1","asset":"A","at":[x,y,z],"yaw":0}. Rotate about local Y then translate. Positive 90 degrees turns +Z to +X. All angles in degrees. Names and IDs match [A-Za-z][A-Za-z0-9_]{0,60}, unique within each set ignoring case. Reserve world, Room, Entry, LightAndAir and light names.
+
+items is a nonempty flat array of unique movable instance ID strings. Give each movable object its own instance including all attached parts. Center its local origin at its base, lowest y=0, place at support height. Leave clearance between rotated footprints including voxel rounding. Keep architecture and fixed fixtures out of items.
+
+Each asset needs at least one part. Use {"op":"box","color":"#ac7651","size":[1,1,1]} syntax with a six-digit hex color and one of these shapes.
+- box: "size":[width,height,depth] centered at origin.
+- rod: distinct local endpoints "a":[x,y,z],"b":[x,y,z],"radius":r.
+- extrude: "points":[[x,y],...],"depth":d extends from z=0 to +d.
+- revolve: "profile":[[radius,y],...] around Y. Include axis points to fill center.
+- loft: "rings":[[rx,rz,y],...] at least two increasing levels. Optional trailing values per ring [rx,rz,y,offsetX,offsetZ,exponent,backLift]. Defaults 0,0,1,0. Exponent 0.4 for rounded rectangles. Lift raises +Z edge.
+Positive dimensions and radii (profile allows zero). Polygons require 3+ distinct vertices, simple, nonzero area, implicit closure. Optional integer "segments" for rod/revolve/loft (3-512, prefer 8-16). Optional "cut" array of local subtractive parts (color optional, max depth 4) before placement. Prefer simple through cuts extending past both faces.
+
+Optional on any part: "rot":[x,y,z] about fixed axes X then Y then Z, then "at":[x,y,z] translation, both default zero vectors. Use "repeat":{"count":n,"step":[dx,dy,dz],"turn":angle} for repeated details. Copy i=0..n-1 orbits the placed part around asset origin Y by i*turn then adds i*step. Step and turn default zero. No repeat on instances. Max 512 entries per part list, polygon, rings or repeat, 4096 expanded parts and 2M triangles per asset. Stay well below.
+
+LowPoly uses actual solids. Set pitch on movable and sculpted assets for Voxel, typically 0.02-0.05 m per cell, smaller than essential thicknesses. Later parts win overlaps. Asset bounding grid must fit 8 million cells, max 8192 per axis. Omit pitch on shell and fine planar detailing to retain exact geometry.
+
+Optional surface controls whole asset. Defaults {"roughness":0.85,"collision":true,"shadow":true,"unlit":false}. Keep collision on items and solids. Isolate luminous panels with "emission":"#rrggbb" and "shadow":false. Emission does not light surroundings.
+
+rig.lights is an array of omni lights [uniqueName,[x,y,z],"rrggbb",energy,rangeMetres,castsShadow,softSize]. Put lights in open air near visible sources. Use directional contrast from warm or cool keys (energy 3-8, range 4-9, true, 0.35), weaker shadowless fills in dark zones. Ambient already 0.28.
+
+guide is an array of 9-13 flat rows [seconds,eyeX,eyeY,eyeZ,targetX,targetY,targetZ,verticalFovDegrees]. Strictly increasing from 0 to 20, last row repeats first except time. Compose an establishing shot, smooth approach, side detail and return. Eye height 1.4-1.65, FOV 55-68. Aim metres ahead, vary direction gradually. A cubic spline can overshoot. Keep the entire route over continuous solid floor, at least 0.4 m horizontally from obstacles through height 1.9 m. Prefer a short clear glide over a risky turn. Silently check IDs, grounding, spacing, light placement and loop closure before emitting.

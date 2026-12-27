@@ -2,120 +2,1134 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Scenon · Interactive 3D Room Demo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Scenon — Spatial Exhibition</title>
+  <meta name="description" content="Explore interactive, editable stylized 3D worlds built by Scenon — Anime Toon, Comic Ink, Voxel, Low Poly, Genshin, and Endfield live in WebGL2." />
+  <meta property="og:title" content="Scenon — Spatial Exhibition" />
+  <meta property="og:description" content="Interactive stylized 3D worlds reconstructed from video and photos. Drag props, rotate furniture, walk verified corridors, and compare live in your browser." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="assets/og-preview.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Scenon — Spatial Exhibition" />
+  <meta name="twitter:description" content="Interactive stylized 3D worlds live in WebGL2 — Anime Toon, Comic Ink, Voxel, Low Poly, Genshin, and Endfield." />
+  <meta name="twitter:image" content="assets/og-preview.jpg" />
+  <link rel="icon" href="data:," />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #0f141c;
-      --panel: rgba(16, 22, 31, 0.80);
-      --border: rgba(255, 255, 255, 0.12);
-      --text: #edf2f7;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --accent-soft: rgba(56, 189, 248, 0.18);
-      --warn: #fbbf24;
+      --bg: #090a0d;
+      --plate: rgba(11, 12, 15, 0.74);
+      --plate-solid: rgba(11, 12, 15, 0.90);
+      --rule: rgba(255, 255, 255, 0.13);
+      --rule-soft: rgba(255, 255, 255, 0.07);
+      --ink: #f7f3eb;
+      --ink-soft: rgba(247, 243, 235, 0.72);
+      --stone: #989ba5;
+      --muted: #6d707a;
+      --accent: #f28c38;
+      --sage: #7ed49d;
+      --r: 3px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --serif: "Instrument Serif", Georgia, "Times New Roman", serif;
+      --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     }
-    * { box-sizing: border-box; }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
     html, body {
-      margin: 0; padding: 0; width: 100%; height: 100%;
-      overflow: hidden; background: var(--bg); color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
       user-select: none;
     }
-    #viewport { width: 100%; height: 100%; display: block; cursor: grab; }
+
+    /* Full-Bleed Viewport Stage */
+    #stage {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      background: var(--bg);
+    }
+
+    #viewport {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+      touch-action: none;
+    }
     #viewport:active { cursor: grabbing; }
 
-    .hud {
-      position: fixed; pointer-events: none; z-index: 10;
-      display: flex; flex-direction: column; gap: 10px;
+    #poster {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+      z-index: 2;
+      opacity: 1;
+      transition: opacity 0.55s var(--ease);
     }
-    .hud-top-left { top: 16px; left: 16px; max-width: 420px; }
-    .hud-top-right { top: 16px; right: 16px; align-items: flex-end; max-width: 340px; }
-    .hud-bottom {
-      bottom: 16px; left: 50%; transform: translateX(-50%);
-      flex-direction: row; flex-wrap: wrap; justify-content: center;
-      max-width: calc(100vw - 32px);
+    #poster.hidden { opacity: 0; }
+
+    /* Full-width seamless top scrim (zero rectangular edge seam on bright walls/ceilings) */
+    .scrim-top {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 190px;
+      pointer-events: none;
+      z-index: 6;
+      background: linear-gradient(to bottom, rgba(9, 10, 13, 0.56) 0%, rgba(9, 10, 13, 0.20) 48%, transparent 100%);
+      transition: opacity 0.4s var(--ease);
+    }
+    .scrim-bottom {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      height: 165px;
+      pointer-events: none;
+      z-index: 6;
+      background: linear-gradient(to top, rgba(9, 10, 13, 0.72) 0%, rgba(9, 10, 13, 0.28) 52%, transparent 100%);
+      transition: opacity 0.4s var(--ease);
     }
 
-    .card {
+    /* Hairline Loading Bar */
+    #progressTrack {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      height: 2px;
+      z-index: 50;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+    #progressTrack.active { opacity: 1; }
+    #progressFill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+      transition: width 0.2s ease;
+    }
+
+    /* Compare Split Curtain Stage */
+    #compareStage {
+      position: fixed;
+      inset: 0;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s var(--ease);
+    }
+    #compareStage.active {
+      opacity: 1;
       pointer-events: auto;
-      background: var(--panel);
+    }
+    #compareFrame {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      cursor: ew-resize;
+      touch-action: none;
+      background: #08090c;
+    }
+    .compare-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+      -webkit-user-drag: none;
+    }
+    #compareRight { clip-path: inset(0 0 0 50%); }
+    #compareDivider {
+      position: absolute;
+      top: 0; bottom: 0;
+      left: 50%;
+      width: 1px;
+      background: rgba(247, 243, 235, 0.92);
+      box-shadow: 0 0 16px rgba(0, 0, 0, 0.55);
+      pointer-events: none;
+      z-index: 3;
+    }
+    #compareHandle {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      transform: translate(-50%, -50%);
+      width: 34px;
+      height: 46px;
+      border-radius: var(--r);
+      display: grid;
+      place-items: center;
+      background: var(--plate-solid);
+      border: 1px solid rgba(255, 255, 255, 0.42);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 12px 14px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+      color: var(--ink);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
     }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .brand h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
-    .badge {
-      font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
-      background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.35);
-    }
-    .sub { margin: 4px 0 0; font-size: 12px; color: var(--muted); line-height: 1.4; }
-
-    .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
-    .label {
-      font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
-      color: var(--muted); margin-bottom: 5px; display: block;
-    }
-    button {
-      appearance: none; border: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.05); color: var(--text);
-      font-size: 12px; font-weight: 500; padding: 6px 10px; border-radius: 8px;
-      cursor: pointer; transition: all 0.14s ease;
-    }
-    button:hover { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.25); }
-    button.active {
-      background: var(--accent-soft); color: #7dd3fc;
-      border-color: rgba(56, 189, 248, 0.55); font-weight: 600;
-    }
-    button:disabled { opacity: 0.4; cursor: not-allowed; }
-
-    .swatch {
-      width: 24px; height: 24px; border-radius: 50%; padding: 0;
-      border: 2px solid rgba(255, 255, 255, 0.25);
-    }
-    .swatch.active { border-color: #ffffff; transform: scale(1.1); }
-
-    .stats { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .stats strong { color: var(--text); }
-
-    #partCard { display: none; }
-    #partCard.visible { display: block; }
-
-    #loading {
-      position: fixed; inset: 0; z-index: 30;
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      background: rgba(15, 20, 28, 0.92); backdrop-filter: blur(8px);
-      gap: 10px; transition: opacity 0.25s ease;
-    }
-    #loading.hidden { opacity: 0; pointer-events: none; }
-    .spinner {
-      width: 34px; height: 34px; border-radius: 50%;
-      border: 3px solid rgba(255, 255, 255, 0.15); border-top-color: var(--accent);
-      animation: spin 0.8s linear infinite;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-
-    .keys {
-      font-size: 11px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap;
+    .compare-tag {
+      position: absolute;
+      top: 144px;
+      z-index: 4;
+      display: inline-flex;
       align-items: center;
+      gap: 8px;
+      padding: 6px 11px;
+      border-radius: var(--r);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--ink);
+      background: var(--plate);
+      border: 1px solid var(--rule);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      pointer-events: none;
+      transition: opacity 0.25s ease;
     }
+    .compare-tag.left { left: 28px; }
+    .compare-tag.right { right: 28px; }
+    .compare-tag.fade { opacity: 0; }
+    .accent-square {
+      width: 6px;
+      height: 6px;
+      border-radius: 1px;
+      background: var(--accent);
+      flex-shrink: 0;
+    }
+
+    /* Top-Left Editorial Exhibition Placard */
+    .placard {
+      position: fixed;
+      top: 26px;
+      left: 28px;
+      z-index: 20;
+      pointer-events: none;
+      transition: opacity 0.4s var(--ease);
+    }
+    .placard-eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--ink-soft);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55);
+    }
+    .placard-eyebrow .brand {
+      color: var(--ink);
+      font-weight: 500;
+    }
+    #sceneTitle {
+      margin: 4px 0 0;
+      font-family: var(--serif);
+      font-size: clamp(32px, 3.6vw, 46px);
+      font-weight: 400;
+      line-height: 0.98;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      text-shadow: 0 2px 24px rgba(0, 0, 0, 0.52);
+    }
+    .placard-meta {
+      margin-top: 9px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--ink-soft);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.5);
+    }
+    .placard-rule {
+      width: 24px;
+      height: 1.5px;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+      flex-shrink: 0;
+    }
+
+    /* Top-Right Architectural Utility Bar */
+    .utility-bar {
+      position: fixed;
+      top: 26px;
+      right: 28px;
+      z-index: 20;
+      display: flex;
+      align-items: stretch;
+      background: var(--plate);
+      border: 1px solid var(--rule);
+      border-radius: var(--r);
+      backdrop-filter: blur(20px) saturate(130%);
+      -webkit-backdrop-filter: blur(20px) saturate(130%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 12px 30px rgba(0, 0, 0, 0.28);
+      transition: opacity 0.4s var(--ease);
+    }
+    .util-btn {
+      appearance: none;
+      position: relative;
+      height: 36px;
+      padding: 0 14px;
+      border: 0;
+      background: transparent;
+      color: var(--stone);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: color 0.18s ease, background 0.18s ease;
+    }
+    .util-btn + .util-btn { border-left: 1px solid var(--rule-soft); }
+    .util-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.05); }
+    .util-btn.active { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
+    .util-btn.active::after {
+      content: "";
+      position: absolute;
+      left: 0; right: 0; bottom: -1px;
+      height: 2px;
+      background: var(--accent);
+    }
+    .util-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    /* Bottom Exhibition Chrome */
+    .bottom-left {
+      position: fixed;
+      left: 28px;
+      bottom: 24px;
+      z-index: 20;
+      display: flex;
+      align-items: stretch;
+      background: var(--plate);
+      border: 1px solid var(--rule);
+      border-radius: var(--r);
+      backdrop-filter: blur(22px) saturate(135%);
+      -webkit-backdrop-filter: blur(22px) saturate(135%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 14px 36px rgba(0, 0, 0, 0.36);
+      transition: opacity 0.4s var(--ease);
+    }
+
+    .chapter-btn {
+      appearance: none;
+      position: relative;
+      padding: 9px 15px 10px;
+      min-width: 112px;
+      border: 0;
+      background: transparent;
+      color: var(--stone);
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+    .chapter-btn + .chapter-btn { border-left: 1px solid var(--rule-soft); }
+    .chapter-btn:hover { background: rgba(255, 255, 255, 0.05); color: var(--ink); }
+    .chapter-btn.active {
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--ink);
+    }
+    .chapter-btn.active::before {
+      content: "";
+      position: absolute;
+      left: 0; right: 0; top: -1px;
+      height: 2px;
+      background: var(--ch-accent, var(--accent));
+      box-shadow: 0 0 10px var(--ch-accent, var(--accent));
+    }
+    .chapter-top {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+    .chapter-num {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      color: var(--muted);
+      letter-spacing: 0.06em;
+    }
+    .chapter-btn.active .chapter-num { color: var(--ch-accent, var(--accent)); }
+    .chapter-name {
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+    .chapter-sub {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding-left: 20px;
+      white-space: nowrap;
+    }
+    .chapter-btn.active .chapter-sub { color: var(--ink-soft); }
+
+    /* Bottom-Right Control Console */
+    .bottom-right {
+      position: fixed;
+      right: 28px;
+      bottom: 24px;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      pointer-events: none;
+      transition: opacity 0.4s var(--ease);
+    }
+    .bottom-right > * { pointer-events: auto; }
+
+    .console {
+      display: flex;
+      flex-direction: column;
+      background: var(--plate);
+      border: 1px solid var(--rule);
+      border-radius: var(--r);
+      backdrop-filter: blur(22px) saturate(135%);
+      -webkit-backdrop-filter: blur(22px) saturate(135%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 14px 36px rgba(0, 0, 0, 0.36);
+      min-width: 316px;
+    }
+
+    .console-row {
+      display: flex;
+      align-items: stretch;
+      min-height: 36px;
+    }
+    .console-row + .console-row { border-top: 1px solid var(--rule-soft); }
+
+    /* Style Tabs inside Console */
+    #styleTabs {
+      display: flex;
+      width: 100%;
+    }
+    .style-tab {
+      appearance: none;
+      position: relative;
+      flex: 1 1 auto;
+      height: 36px;
+      padding: 0 13px;
+      border: 0;
+      background: transparent;
+      color: var(--stone);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      white-space: nowrap;
+      transition: color 0.18s ease, background 0.18s ease;
+    }
+    .style-tab + .style-tab { border-left: 1px solid var(--rule-soft); }
+    .style-tab:hover { color: var(--ink); background: rgba(255, 255, 255, 0.05); }
+    .style-tab.active {
+      color: var(--ink);
+      background: rgba(255, 255, 255, 0.07);
+    }
+    .style-tab.active::after {
+      content: "";
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 2px;
+      background: var(--dot, var(--accent));
+    }
+    .tab-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 1px;
+      background: var(--dot, var(--accent));
+      opacity: 0.4;
+      transition: opacity 0.18s ease, box-shadow 0.18s ease;
+    }
+    .style-tab.active .tab-dot {
+      opacity: 1;
+      box-shadow: 0 0 8px var(--dot, var(--accent));
+    }
+
+    /* Compare Triggers inside Console */
+    #compareControls {
+      display: flex;
+      width: 100%;
+    }
+    .cmp-trigger {
+      appearance: none;
+      flex: 1 1 0;
+      height: 36px;
+      padding: 0 12px;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      white-space: nowrap;
+      transition: background 0.16s ease;
+    }
+    .cmp-trigger:hover,
+    .cmp-trigger[aria-expanded="true"] {
+      background: rgba(255, 255, 255, 0.07);
+    }
+    .cmp-left-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cmp-swap {
+      appearance: none;
+      width: 38px;
+      height: 36px;
+      border: 0;
+      border-left: 1px solid var(--rule-soft);
+      border-right: 1px solid var(--rule-soft);
+      background: transparent;
+      color: var(--stone);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: color 0.16s ease, background 0.16s ease;
+    }
+    .cmp-swap:hover { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
+
+    /* Camera Scrubber Row */
+    .cam-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 6px 0 13px;
+      height: 36px;
+    }
+    .cam-info {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    #viewCounter {
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    #viewLabel {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-soft);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cam-ticks {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .cam-tick {
+      appearance: none;
+      width: 10px;
+      height: 20px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+    .cam-tick::before {
+      content: "";
+      width: 10px;
+      height: 2px;
+      background: rgba(255, 255, 255, 0.20);
+      transition: background 0.18s ease, height 0.18s ease;
+    }
+    .cam-tick:hover::before { background: rgba(255, 255, 255, 0.55); }
+    .cam-tick.active::before {
+      background: var(--accent);
+      height: 3px;
+    }
+    .cam-nav {
+      display: flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+    .cam-btn {
+      appearance: none;
+      width: 28px;
+      height: 28px;
+      border: 0;
+      border-radius: 2px;
+      background: transparent;
+      color: var(--stone);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: color 0.16s ease, background 0.16s ease;
+    }
+    .cam-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+    .cam-btn.active { color: var(--accent); }
+
+    /* Contextual Editable Object Strip */
+    #objectBar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: 36px;
+      padding: 0 6px 0 12px;
+      background: var(--plate-solid);
+      border: 1px solid var(--rule);
+      border-left: 2px solid var(--sage);
+      border-radius: var(--r);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+      opacity: 0;
+      transform: translateY(6px);
+      pointer-events: none;
+      transition: opacity 0.22s var(--ease), transform 0.22s var(--ease);
+    }
+    #objectBar.visible {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+    .obj-name {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink);
+      padding-right: 6px;
+      white-space: nowrap;
+    }
+    .obj-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--rule);
+      margin: 0 3px;
+    }
+    .obj-hint {
+      font-family: var(--mono);
+      font-size: 9px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 0 4px 0 2px;
+      white-space: nowrap;
+    }
+    .cam-walk-btn {
+      appearance: none;
+      height: 24px;
+      padding: 0 8px;
+      margin-left: 2px;
+      border: 1px solid var(--rule);
+      border-radius: 2px;
+      background: transparent;
+      color: var(--stone);
+      font-family: var(--mono);
+      font-size: 9.5px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+    }
+    .cam-walk-btn:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.06); }
+    .cam-walk-btn.active {
+      color: var(--accent);
+      border-color: var(--accent);
+      background: rgba(255, 255, 255, 0.06);
+    }
+    .panel-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .panel-action-btn {
+      appearance: none;
+      flex: 1 1 0;
+      height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--rule-soft);
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--stone);
+      font-family: var(--mono);
+      font-size: 9.5px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+    }
+    .panel-action-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); border-color: var(--rule); }
+    .panel-action-btn.active { color: var(--accent); border-color: var(--accent); background: rgba(255, 255, 255, 0.07); }
+    .obj-btn {
+      appearance: none;
+      height: 26px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 2px;
+      background: transparent;
+      color: var(--stone);
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: color 0.16s ease, background 0.16s ease;
+    }
+    .obj-btn:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+    .obj-btn.active { color: var(--sage); background: rgba(126, 212, 157, 0.12); }
+    .swatches {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0 5px;
+    }
+    .swatch {
+      width: 14px;
+      height: 14px;
+      border-radius: 2px;
+      padding: 0;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      cursor: pointer;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .swatch:hover { transform: scale(1.12); }
+    .swatch.active {
+      border-color: var(--ink);
+      box-shadow: 0 0 0 1px var(--ink);
+    }
+
+    /* Upward Compare Menu */
+    .compare-menu {
+      position: fixed;
+      z-index: 40;
+      min-width: 164px;
+      padding: 4px;
+      border-radius: var(--r);
+      background: var(--plate-solid);
+      border: 1px solid var(--rule);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.56);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .compare-option {
+      appearance: none;
+      height: 32px;
+      padding: 0 11px;
+      border: 0;
+      border-radius: 2px;
+      background: transparent;
+      color: var(--stone);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      text-align: left;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .compare-option:hover { background: rgba(255, 255, 255, 0.07); color: var(--ink); }
+    .compare-option.active {
+      background: rgba(255, 255, 255, 0.10);
+      color: var(--ink);
+    }
+
+    /* Quiet Architectural Toast */
+    #toast {
+      position: fixed;
+      top: 76px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-6px);
+      z-index: 30;
+      padding: 7px 14px;
+      border-radius: var(--r);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--ink);
+      background: var(--plate-solid);
+      border: 1px solid var(--rule);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.40);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.24s var(--ease), transform 0.24s var(--ease);
+      white-space: nowrap;
+    }
+    #toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* On-Demand Inspect & About Slide-Over Sheets */
+    .side-panel {
+      position: fixed;
+      top: 72px;
+      right: 28px;
+      width: 316px;
+      max-height: calc(100vh - 200px);
+      overflow-y: auto;
+      z-index: 25;
+      padding: 18px;
+      border-radius: var(--r);
+      background: rgba(11, 12, 15, 0.90);
+      border: 1px solid var(--rule);
+      border-top: 2px solid var(--accent);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 22px 54px rgba(0, 0, 0, 0.52);
+      backdrop-filter: blur(26px) saturate(140%);
+      -webkit-backdrop-filter: blur(26px) saturate(140%);
+      opacity: 0;
+      transform: translateY(-6px);
+      pointer-events: none;
+      transition: opacity 0.24s var(--ease), transform 0.24s var(--ease);
+    }
+    .side-panel.open {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+    #aboutPanel { width: 404px; }
+    .about-heading {
+      margin: 0;
+      font-family: var(--serif);
+      font-size: 28px;
+      font-weight: 400;
+      line-height: 1.04;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+    .about-lead {
+      margin: 8px 0 0;
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--ink-soft);
+    }
+    .pipe-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .pipe-step {
+      display: grid;
+      grid-template-columns: 24px 1fr;
+      gap: 10px;
+      align-items: baseline;
+    }
+    .pipe-num {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--accent);
+      letter-spacing: 0.06em;
+    }
+    .pipe-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .pipe-desc {
+      display: block;
+      margin-top: 1px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--stone);
+    }
+    .style-chip-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+    }
+    .style-chip {
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-soft);
+      padding: 6px 8px;
+      border: 1px solid var(--rule-soft);
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.03);
+      text-align: center;
+    }
+    .cli-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 7px 7px 10px;
+      border: 1px solid var(--rule);
+      border-radius: 2px;
+      background: rgba(0, 0, 0, 0.34);
+    }
+    .cli-box code {
+      flex: 1 1 auto;
+      font-family: var(--mono);
+      font-size: 10px;
+      line-height: 1.4;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .cli-box code::-webkit-scrollbar { display: none; }
+    .cli-copy {
+      appearance: none;
+      flex-shrink: 0;
+      height: 24px;
+      padding: 0 9px;
+      border: 1px solid var(--rule);
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .cli-copy:hover { background: rgba(255, 255, 255, 0.12); border-color: var(--accent); color: var(--accent); }
+    .panel-section + .panel-section {
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 1px solid var(--rule-soft);
+    }
+    .sec-label {
+      display: block;
+      font-family: var(--mono);
+      font-size: 9.5px;
+      font-weight: 500;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 9px;
+    }
+    .intent-copy {
+      margin: 0;
+      padding-left: 12px;
+      border-left: 2px solid var(--accent);
+      font-size: 12.5px;
+      line-height: 1.58;
+      color: var(--ink-soft);
+    }
+    .panel-stats {
+      margin-top: 10px;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      color: var(--stone);
+      text-transform: uppercase;
+    }
+    .seg-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border: 1px solid var(--rule-soft);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .seg-grid.four { grid-template-columns: repeat(4, 1fr); }
+    .seg-grid button {
+      appearance: none;
+      height: 30px;
+      padding: 0 4px;
+      border: 0;
+      background: transparent;
+      color: var(--stone);
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+    .seg-grid button + button { border-left: 1px solid var(--rule-soft); }
+    .seg-grid button:hover { color: var(--ink); background: rgba(255, 255, 255, 0.04); }
+    .seg-grid button.active { color: var(--ink); background: rgba(255, 255, 255, 0.11); }
+    .mask-legend {
+      margin-top: 9px;
+      display: flex;
+      gap: 14px;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--stone);
+    }
+    .mask-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .mask-box { width: 8px; height: 8px; border-radius: 1px; }
+    .shortcut-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px 12px;
+      font-size: 11.5px;
+      color: var(--stone);
+    }
+    .shortcut-item { display: flex; align-items: center; gap: 8px; }
     kbd {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px;
-      padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, 0.1);
-      border: 1px solid rgba(255, 255, 255, 0.18); color: var(--text);
+      font-family: var(--mono);
+      font-size: 9.5px;
+      min-width: 28px;
+      text-align: center;
+      padding: 2px 5px;
+      border-radius: 2px;
+      color: var(--ink);
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid var(--rule);
     }
-    a.repo-link { color: var(--accent); text-decoration: none; font-size: 12px; font-weight: 500; }
-    a.repo-link:hover { text-decoration: underline; }
-    @media (max-width: 900px) {
-      .hud-top-left { max-width: calc(50vw - 20px); }
-      .hud-top-right { max-width: calc(50vw - 20px); }
-      .card { padding: 8px 10px; }
-      button { font-size: 11px; padding: 4px 7px; }
-      .sub { display: none; }
+
+    /* Zen Mode */
+    body.zen .placard,
+    body.zen .utility-bar,
+    body.zen .bottom-left,
+    body.zen .bottom-right,
+    body.zen .side-panel,
+    body.zen .scrim-top,
+    body.zen .scrim-bottom {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+
+    /* Portrait / narrow panes keep full uncropped 16:9 frame in Compare */
+    @media (max-aspect-ratio: 6/5) {
+      #compareFrame {
+        width: 100vw;
+        height: auto;
+        aspect-ratio: 16 / 9;
+        max-height: 100vh;
+      }
+      .compare-tag {
+        top: 12px;
+        font-size: 9.5px;
+        padding: 4px 8px;
+      }
+      .compare-tag.left { left: 10px; }
+      .compare-tag.right { right: 10px; }
+    }
+
+    /* Responsive Breakpoints */
+    @media (max-width: 1060px) {
+      .chapter-sub { display: none; }
+      .chapter-btn { min-width: 0; padding: 9px 12px; }
+      .cam-ticks { display: none; }
+      .console { min-width: 260px; }
+    }
+
+    @media (max-width: 767px) {
+      .placard { top: 16px; left: 14px; }
+      #sceneTitle { font-size: 26px; }
+      .placard-meta { display: none; }
+      .placard-eyebrow { font-size: 9.5px; }
+      .placard-eyebrow .exhibit-word { display: none; }
+
+      .utility-bar { top: 16px; right: 14px; }
+      .util-btn { height: 32px; padding: 0 9px; font-size: 9.5px; letter-spacing: 0.08em; }
+      .util-btn .hide-sm { display: none; }
+
+      .bottom-left {
+        left: 12px;
+        right: 12px;
+        bottom: 94px;
+        z-index: 22;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .bottom-left::-webkit-scrollbar { display: none; }
+      .chapter-btn { flex: 1 0 auto; padding: 7px 10px; }
+      .chapter-name { font-size: 11.5px; }
+
+      .bottom-right {
+        left: 12px;
+        right: 12px;
+        bottom: 12px;
+        align-items: stretch;
+      }
+      .console { min-width: 0; width: 100%; }
+      #styleTabs { overflow-x: auto; scrollbar-width: none; }
+      #styleTabs::-webkit-scrollbar { display: none; }
+      .style-tab { flex: 1 0 auto; padding: 0 11px; font-size: 9.5px; height: 34px; }
+      .cam-row { height: 34px; }
+      #objectBar { overflow-x: auto; scrollbar-width: none; }
+      #objectBar::-webkit-scrollbar { display: none; }
+
+      .side-panel,
+      #aboutPanel {
+        top: 62px;
+        left: 12px;
+        right: 12px;
+        width: auto;
+        max-height: calc(100vh - 200px);
+      }
     }
   </style>
   <script type="importmap">
@@ -128,84 +1142,268 @@
   </script>
 </head>
 <body>
-  <canvas id="viewport"></canvas>
+  <div id="stage">
+    <canvas id="viewport"></canvas>
+    <img id="poster" alt="" decoding="async" />
+    <div class="scrim-top"></div>
+    <div class="scrim-bottom"></div>
 
-  <div id="loading">
-    <div class="spinner"></div>
-    <div id="loadingText" style="font-size:13px; color:#cbd5e1;">Loading Scenon PBR Room…</div>
-  </div>
-
-  <div class="hud hud-top-left">
-    <div class="card">
-      <div class="brand">
-        <h1>Scenon</h1>
-        <span class="badge">Live WebGL2 PBR</span>
-        <a class="repo-link" href="https://github.com/Fight-Ronin/Scenon" target="_blank" rel="noopener">GitHub ↗</a>
-      </div>
-      <p class="sub" id="sceneSubtitle">Real-world RGB-D / video captures → editable PBR 3D rooms.</p>
-      <div class="row" id="sceneButtons"></div>
-    </div>
-
-    <div class="card" id="partCard">
-      <span class="label">Selected Editable Part</span>
-      <div class="stats" id="partInfo">—</div>
-      <div class="row">
-        <button id="btnMove">E · Move Aside</button>
-        <button id="btnToss">T · Toss (Gravity)</button>
-        <button id="btnResetPart">R · Reset</button>
-      </div>
-      <div class="row" style="margin-top:8px;">
-        <span style="font-size:11px; color:var(--muted); margin-right:2px;">Finish:</span>
-        <button class="swatch active" data-finish="captured" title="Captured PBR" style="background:linear-gradient(135deg,#cbd5e1,#64748b);"></button>
-        <button class="swatch" data-finish="teal" title="Teal Matte" style="background:#2299aa;"></button>
-        <button class="swatch" data-finish="walnut" title="Warm Walnut" style="background:#7c4d2b;"></button>
-        <button class="swatch" data-finish="slate" title="Brushed Slate" style="background:#334155;"></button>
+    <!-- Pixel-Aligned Split Curtain Compare Stage -->
+    <div id="compareStage" aria-hidden="true">
+      <div id="compareFrame">
+        <img id="compareLeft" class="compare-img" alt="Left comparison frame" draggable="false" />
+        <img id="compareRight" class="compare-img" alt="Right comparison frame" draggable="false" />
+        <div id="compareTagLeft" class="compare-tag left">
+          <span class="accent-square" id="compareDotLeft"></span>
+          <span id="compareLabelLeft">Real Capture</span>
+        </div>
+        <div id="compareTagRight" class="compare-tag right">
+          <span class="accent-square" id="compareDotRight"></span>
+          <span id="compareLabelRight">Genshin</span>
+        </div>
+        <div id="compareDivider">
+          <div id="compareHandle" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M6 4.5L2.5 8 6 11.5M10 4.5L13.5 8 10 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/>
+            </svg>
+          </div>
+        </div>
       </div>
     </div>
   </div>
 
-  <div class="hud hud-top-right">
-    <div class="card">
-      <span class="label">1–4 Live Art Style</span>
-      <div class="row" style="margin-top:0;" id="styleButtons">
-        <button data-style="0" class="active">1 · Clean PBR</button>
-        <button data-style="1">2 · Cel / Toon</button>
-        <button data-style="2">3 · Painterly</button>
-        <button data-style="3">4 · Retro PS1</button>
-      </div>
-      <span class="label" style="margin-top:10px;">PBR Channel Inspector (WP-7A)</span>
-      <div class="row" style="margin-top:0;" id="channelButtons">
-        <button data-channel="pbr" class="active">Final PBR</button>
-        <button data-channel="albedo">Albedo</button>
-        <button data-channel="ao">Voxel AO</button>
-        <button data-channel="roughness">Roughness</button>
-        <button data-channel="normal">Normal</button>
-        <button data-channel="wire">Wireframe</button>
+  <!-- Top-Left Exhibition Placard -->
+  <header class="placard">
+    <div class="placard-eyebrow">
+      <span class="brand">Scenon</span>
+      <span class="exhibit-word">/ Exhibition</span>
+      <span id="sceneIndex">01</span>
+    </div>
+    <h1 id="sceneTitle">Citrus Attic</h1>
+    <div class="placard-meta">
+      <span class="placard-rule"></span>
+      <span id="sceneMeta">Anime Studio · Toon &amp; Ink</span>
+    </div>
+  </header>
+
+  <!-- Top-Right Architectural Utility Strip -->
+  <nav class="utility-bar" aria-label="View mode">
+    <button id="mode3D" class="util-btn active" role="tab" aria-selected="true">Live 3D</button>
+    <button id="modeCompare" class="util-btn" role="tab" aria-selected="false">Compare</button>
+    <button id="btnInspect" class="util-btn" aria-expanded="false" aria-label="Inspect scene">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+        <path d="M2 4.5h12M2 8h12M2 11.5h12" stroke="currentColor" stroke-width="1.4"/>
+        <rect x="4.5" y="3" width="2.4" height="3" fill="var(--bg)" stroke="currentColor" stroke-width="1.2"/>
+        <rect x="9.5" y="6.5" width="2.4" height="3" fill="var(--bg)" stroke="currentColor" stroke-width="1.2"/>
+        <rect x="5.5" y="10" width="2.4" height="3" fill="var(--bg)" stroke="currentColor" stroke-width="1.2"/>
+      </svg>
+      <span class="hide-sm">Inspect</span>
+    </button>
+    <button id="btnAbout" class="util-btn" aria-expanded="false" aria-label="About Scenon">
+      <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+        <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.35"/>
+        <path d="M8 7.2v4M8 4.9v.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"/>
+      </svg>
+      <span class="hide-sm">About</span>
+    </button>
+    <a class="util-btn" href="https://github.com/Fight-Ronin/Scenon" target="_blank" rel="noopener" aria-label="GitHub repository">
+      <span class="hide-sm">GitHub</span>
+      <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+        <path d="M3 9l6-6M4.5 3H9v4.5" stroke="currentColor" stroke-width="1.4"/>
+      </svg>
+    </a>
+  </nav>
+
+  <!-- On-Demand Inspect Drawer -->
+  <aside id="inspectPanel" class="side-panel" aria-label="Scene inspector" aria-hidden="true">
+    <div class="panel-section">
+      <span class="sec-label">Design Intent</span>
+      <p id="intentText" class="intent-copy">—</p>
+      <div id="intentStats" class="panel-stats"></div>
+    </div>
+
+    <div class="panel-section" id="moodSection">
+      <span class="sec-label">Lighting Mood</span>
+      <div class="seg-grid" id="moodButtons">
+        <button data-mood="day" class="active">Day</button>
+        <button data-mood="golden">Golden</button>
+        <button data-mood="night">Night</button>
       </div>
     </div>
 
-    <div class="card">
-      <span class="label">Camera &amp; Route</span>
-      <div class="row" style="margin-top:0;">
-        <button id="btnPlay">Space · Play Route</button>
-        <button id="btnPrev">←</button>
-        <button id="btnNext">→</button>
-        <button id="btnResetCam">Reset View</button>
+    <div class="panel-section" id="viewModeSection">
+      <span class="sec-label">Surface View</span>
+      <div class="seg-grid four" id="viewModeButtons">
+        <button data-viewmode="final" class="active">Final</button>
+        <button data-viewmode="albedo">Albedo</button>
+        <button data-viewmode="wire">Wire</button>
+        <button data-viewmode="mask">Mask</button>
       </div>
-      <div class="stats" id="camStats" style="margin-top:7px;">Frame 0 / 0 · Orbit / WASD Fly</div>
+      <div id="maskLegend" class="mask-legend" hidden>
+        <span><i class="mask-box" style="background:#7ed49d;"></i>Editable</span>
+        <span><i class="mask-box" style="background:#5c6270;"></i>Locked</span>
+      </div>
+      <div class="panel-actions">
+        <button id="btnTogglePath" class="panel-action-btn" type="button">Walk Path</button>
+        <button id="btnResetAll" class="panel-action-btn" type="button">Reset All</button>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <span class="sec-label">Controls</span>
+      <div class="shortcut-grid">
+        <div class="shortcut-item"><kbd>DRAG</kbd><span>Orbit / Move</span></div>
+        <div class="shortcut-item"><kbd>R</kbd><span>Rotate 45°</span></div>
+        <div class="shortcut-item"><kbd>WASD</kbd><span>Fly</span></div>
+        <div class="shortcut-item"><kbd>C</kbd><span>Compare</span></div>
+        <div class="shortcut-item"><kbd>H</kbd><span>Hide UI</span></div>
+        <div class="shortcut-item"><kbd>SPACE</kbd><span>Tour</span></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- On-Demand About Exhibition Drawer -->
+  <aside id="aboutPanel" class="side-panel" aria-label="About Scenon" aria-hidden="true">
+    <div class="panel-section">
+      <span class="sec-label">Scenon 8.7 · Pipeline</span>
+      <h2 class="about-heading">Video to Editable Worlds</h2>
+      <p class="about-lead">Real captures reconstructed into decoupled, physics-verified 3D worlds ready to restyle, walk, and edit in Godot 4.7+ or Blender.</p>
+    </div>
+
+    <div class="panel-section">
+      <span class="sec-label">How It Works</span>
+      <div class="pipe-list">
+        <div class="pipe-step">
+          <span class="pipe-num">01</span>
+          <div><span class="pipe-title">Capture</span><span class="pipe-desc">Start from a handheld phone video or overlapping photos.</span></div>
+        </div>
+        <div class="pipe-step">
+          <span class="pipe-num">02</span>
+          <div><span class="pipe-title">Author &amp; Verify</span><span class="pipe-desc">Calibrated geometry, lighting rigs, intent locks, and walkable corridor checks.</span></div>
+        </div>
+        <div class="pipe-step">
+          <span class="pipe-num">03</span>
+          <div><span class="pipe-title">Deliver &amp; Restyle</span><span class="pipe-desc">Deterministic replay across styles into standalone Godot projects and offline reviews.</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <span class="sec-label">Six Built-In Styles</span>
+      <div class="style-chip-grid">
+        <span class="style-chip">Low Poly</span>
+        <span class="style-chip">Voxel</span>
+        <span class="style-chip">Ink</span>
+        <span class="style-chip">Toon</span>
+        <span class="style-chip">Genshin</span>
+        <span class="style-chip">Endfield</span>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <span class="sec-label">Try Locally</span>
+      <div class="cli-box">
+        <code id="cliSample">scenon create ./walk.mp4 ./studio --style genshin</code>
+        <button id="btnCopyCli" class="cli-copy" type="button">Copy</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Quiet Toast -->
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Bottom-Left Exhibition World Index (01–04) -->
+  <nav id="chapterStrip" class="bottom-left" aria-label="Worlds"></nav>
+
+  <!-- Bottom-Right Architectural Control Console -->
+  <div class="bottom-right">
+    <div id="objectBar" aria-hidden="true">
+      <span class="accent-square" style="background:var(--sage);"></span>
+      <span id="objectName" class="obj-name">Lounger</span>
+      <span class="obj-hint">Drag</span>
+      <div class="obj-divider"></div>
+      <button id="btnRotate" class="obj-btn" title="Rotate 45° (R)">Rotate 45°</button>
+      <div class="swatches" role="group" aria-label="Material finish">
+        <button class="swatch active" data-finish="original" title="Original" style="background:conic-gradient(#d8d2c7,#939aa6,#6a707c,#d8d2c7);"></button>
+        <button class="swatch" data-finish="oak" title="Warm Oak" style="background:#9c6b43;"></button>
+        <button class="swatch" data-finish="obsidian" title="Obsidian" style="background:#2e323b;"></button>
+        <button class="swatch" data-finish="verdigris" title="Verdigris" style="background:#4b8f84;"></button>
+      </div>
+      <button id="btnResetObj" class="obj-btn">Reset</button>
+      <button id="btnCloseObj" class="cam-btn" aria-label="Deselect" style="width:24px;height:24px;">
+        <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+          <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.4"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="console">
+      <div class="console-row">
+        <div id="styleTabs" role="group" aria-label="World styles"></div>
+        <div id="compareControls" hidden>
+          <button id="btnLeftLayer" class="cmp-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <span class="cmp-left-wrap">
+              <span class="accent-square" id="leftLayerDot"></span>
+              <span id="leftLayerText">Real</span>
+            </span>
+            <svg width="9" height="9" viewBox="0 0 12 12" fill="none" style="color:var(--stone);flex-shrink:0;">
+              <path d="M2.5 7.5L6 4l3.5 3.5" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+          </button>
+          <button id="btnSwapLayers" class="cmp-swap" aria-label="Swap comparison layers" title="Swap">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <path d="M3 5.5h10M11 3.5l2 2-2 2M13 10.5H3M5 8.5l-2 2 2 2" stroke="currentColor" stroke-width="1.3"/>
+            </svg>
+          </button>
+          <button id="btnRightLayer" class="cmp-trigger" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <span class="cmp-left-wrap">
+              <span class="accent-square" id="rightLayerDot"></span>
+              <span id="rightLayerText">Toon</span>
+            </span>
+            <svg width="9" height="9" viewBox="0 0 12 12" fill="none" style="color:var(--stone);flex-shrink:0;">
+              <path d="M2.5 7.5L6 4l3.5 3.5" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="console-row cam-row">
+        <div class="cam-info">
+          <span id="viewCounter">01/08</span>
+          <span id="viewLabel">Citrus house</span>
+        </div>
+        <div id="camTicks" class="cam-ticks" aria-label="Jump to view"></div>
+        <div class="cam-nav">
+          <button id="btnPrev" class="cam-btn" aria-label="Previous view" title="Previous">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <path d="M10.5 3.5L6 8l4.5 4.5" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+          </button>
+          <button id="btnNext" class="cam-btn" aria-label="Next view" title="Next">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <path d="M5.5 3.5L10 8l-4.5 4.5" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+          </button>
+          <button id="btnTour" class="cam-btn" aria-label="Play camera tour" title="Tour">
+            <svg id="tourIconPlay" width="11" height="11" viewBox="0 0 16 16" fill="none">
+              <path d="M4.5 3L13 8l-8.5 5V3z" fill="currentColor"/>
+            </svg>
+            <svg id="tourIconPause" width="11" height="11" viewBox="0 0 16 16" fill="none" hidden>
+              <rect x="4" y="3" width="2.8" height="10" fill="currentColor"/>
+              <rect x="9.2" y="3" width="2.8" height="10" fill="currentColor"/>
+            </svg>
+          </button>
+          <button id="btnWalk" class="cam-walk-btn" type="button" aria-label="Walk verified corridor" title="Walk verified corridor">Walk</button>
+        </div>
+      </div>
     </div>
   </div>
 
-  <div class="hud hud-bottom">
-    <div class="card keys">
-      <span><kbd>Drag</kbd> Orbit / Look</span>
-      <span><kbd>WASD</kbd> + <kbd>Q/E</kbd> Fly</span>
-      <span><kbd>Click</kbd> Select Part</span>
-      <span><kbd>1–4</kbd> Styles</span>
-      <span><kbd>Space</kbd> Play Route</span>
-      <span><kbd>T</kbd> Toss Part</span>
-    </div>
-  </div>
+  <!-- Upward Popover Menu for Compare Layers -->
+  <div id="compareMenu" class="compare-menu" role="listbox" hidden></div>
+
+  <!-- Hairline Progress -->
+  <div id="progressTrack"><div id="progressFill"></div></div>
 
   <script type="module">
     import * as THREE from 'three';
@@ -213,42 +1411,33 @@
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
     import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
     import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
     import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
-    const canvas = document.getElementById('viewport');
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.02;
+    const byId = (id) => document.getElementById(id);
 
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#273240');
+    const FINISH_MATERIALS = {
+      oak: new THREE.MeshStandardMaterial({ color: 0x9c6b43, roughness: 0.52, metalness: 0.04, side: THREE.DoubleSide }),
+      obsidian: new THREE.MeshStandardMaterial({ color: 0x2e323b, roughness: 0.34, metalness: 0.22, side: THREE.DoubleSide }),
+      verdigris: new THREE.MeshStandardMaterial({ color: 0x4b8f84, roughness: 0.44, metalness: 0.08, side: THREE.DoubleSide }),
+    };
 
-    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.03, 60);
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
-    controls.maxDistance = 14;
-    controls.minDistance = 0.25;
+    const MASK_EDITABLE = new THREE.MeshStandardMaterial({ color: 0x7ed49d, roughness: 0.68, metalness: 0.0, side: THREE.DoubleSide });
+    const MASK_LOCKED = new THREE.MeshStandardMaterial({ color: 0x5c6270, roughness: 0.85, metalness: 0.0, side: THREE.DoubleSide });
+    const WIRE_MAT = new THREE.MeshBasicMaterial({ color: 0xd0d6e2, wireframe: true });
 
-    // Neutral architectural lighting so baked AO + Normal maps read crisply
-    const hemi = new THREE.HemisphereLight(0xf6f8ff, 0x3b3a36, 1.35);
-    scene.add(hemi);
-    const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.15);
-    keyLight.position.set(3.5, 6.0, 2.5);
-    scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight(0xcfe0ff, 0.55);
-    fillLight.position.set(-4.0, 3.0, -3.0);
-    scene.add(fillLight);
+    const ENCLOSURE_HINTS = new Set(['Floor', 'Ceiling', 'Walls', 'RoomShell', 'Envelope', 'WallNorth', 'WallSouth', 'WallEast', 'WallWest']);
 
-    // Custom Scenon 4-style Post-Processing ShaderPass
-    const ScenonStyleShader = {
+    // Style-calibrated grading + real-time Sobel ink contour shader
+    const ScenonGradeShader = {
       uniforms: {
         tDiffuse: { value: null },
         uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
-        uStyle: { value: 0 },
+        uContrast: { value: 1.05 },
+        uSaturation: { value: 1.12 },
+        uInkStrength: { value: 0.0 },
+        uOutlineColor: { value: new THREE.Color('#231829') },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -260,466 +1449,1593 @@
       fragmentShader: `
         uniform sampler2D tDiffuse;
         uniform vec2 uResolution;
-        uniform int uStyle;
+        uniform float uContrast;
+        uniform float uSaturation;
+        uniform float uInkStrength;
+        uniform vec3 uOutlineColor;
         varying vec2 vUv;
 
         float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
-        float bayer4(vec2 p) {
-          int x = int(mod(p.x, 4.0));
-          int y = int(mod(p.y, 4.0));
-          int idx = y * 4 + x;
-          float m[16];
-          m[0]=0.0; m[1]=8.0; m[2]=2.0; m[3]=10.0;
-          m[4]=12.0; m[5]=4.0; m[6]=14.0; m[7]=6.0;
-          m[8]=3.0; m[9]=11.0; m[10]=1.0; m[11]=9.0;
-          m[12]=15.0; m[13]=7.0; m[14]=13.0; m[15]=5.0;
-          for (int i = 0; i < 16; i++) {
-            if (i == idx) return (m[i] + 0.5) / 16.0;
-          }
-          return 0.5;
-        }
-
         void main() {
-          vec2 texel = 1.0 / max(uResolution, vec2(1.0));
-          if (uStyle == 0) {
-            gl_FragColor = texture2D(tDiffuse, vUv);
-            return;
+          vec3 col = texture2D(tDiffuse, vUv).rgb;
+
+          // Real-time ink contour pass (strong comic ink for Ink mode, delicate contour for Toon/Genshin)
+          if (uInkStrength > 0.01) {
+            vec2 px = 1.0 / max(uResolution, vec2(1.0));
+            vec3 cTL = texture2D(tDiffuse, vUv + px * vec2(-1.0,  1.0)).rgb;
+            vec3 cT  = texture2D(tDiffuse, vUv + px * vec2( 0.0,  1.0)).rgb;
+            vec3 cTR = texture2D(tDiffuse, vUv + px * vec2( 1.0,  1.0)).rgb;
+            vec3 cL  = texture2D(tDiffuse, vUv + px * vec2(-1.0,  0.0)).rgb;
+            vec3 cR  = texture2D(tDiffuse, vUv + px * vec2( 1.0,  0.0)).rgb;
+            vec3 cBL = texture2D(tDiffuse, vUv + px * vec2(-1.0, -1.0)).rgb;
+            vec3 cB  = texture2D(tDiffuse, vUv + px * vec2( 0.0, -1.0)).rgb;
+            vec3 cBR = texture2D(tDiffuse, vUv + px * vec2( 1.0, -1.0)).rgb;
+
+            vec3 gx = -cTL - 2.0 * cL - cBL + cTR + 2.0 * cR + cBR;
+            vec3 gy = -cTL - 2.0 * cT - cTR + cBL + 2.0 * cB + cBR;
+            float g = max(length(gx), length(gy));
+            float threshLow = mix(0.26, 0.14, uInkStrength);
+            float threshHigh = mix(0.62, 0.34, uInkStrength);
+            float edge = smoothstep(threshLow, threshHigh, g);
+            col = mix(col, uOutlineColor, edge * uInkStrength);
           }
-          if (uStyle == 1) {
-            // Cel / Toon: luminance banding + Sobel ink edges
-            vec3 c = texture2D(tDiffuse, vUv).rgb;
-            float gx = -luma(texture2D(tDiffuse, vUv + texel * vec2(-1.0, -1.0)).rgb)
-                       -2.0 * luma(texture2D(tDiffuse, vUv + texel * vec2(-1.0, 0.0)).rgb)
-                       -luma(texture2D(tDiffuse, vUv + texel * vec2(-1.0, 1.0)).rgb)
-                       +luma(texture2D(tDiffuse, vUv + texel * vec2(1.0, -1.0)).rgb)
-                       +2.0 * luma(texture2D(tDiffuse, vUv + texel * vec2(1.0, 0.0)).rgb)
-                       +luma(texture2D(tDiffuse, vUv + texel * vec2(1.0, 1.0)).rgb);
-            float gy = -luma(texture2D(tDiffuse, vUv + texel * vec2(-1.0, -1.0)).rgb)
-                       -2.0 * luma(texture2D(tDiffuse, vUv + texel * vec2(0.0, -1.0)).rgb)
-                       -luma(texture2D(tDiffuse, vUv + texel * vec2(1.0, -1.0)).rgb)
-                       +luma(texture2D(tDiffuse, vUv + texel * vec2(-1.0, 1.0)).rgb)
-                       +2.0 * luma(texture2D(tDiffuse, vUv + texel * vec2(0.0, 1.0)).rgb)
-                       +luma(texture2D(tDiffuse, vUv + texel * vec2(1.0, 1.0)).rgb);
-            float edge = smoothstep(0.16, 0.42, sqrt(gx * gx + gy * gy));
-            float l = max(luma(c), 1e-4);
-            float ql = floor(l * 5.5 + 0.35) / 5.5;
-            vec3 toon = clamp(c * (ql / l) * 1.06, 0.0, 1.0);
-            gl_FragColor = vec4(mix(toon, vec3(0.07, 0.08, 0.11), edge * 0.88), 1.0);
-            return;
-          }
-          if (uStyle == 2) {
-            // Painterly / 4-quadrant Kuwahara filter (radius 3)
-            vec3 mean[4];
-            vec3 sq[4];
-            for (int k = 0; k < 4; k++) { mean[k] = vec3(0.0); sq[k] = vec3(0.0); }
-            for (int dy = -3; dy <= 0; dy++) {
-              for (int dx = -3; dx <= 0; dx++) {
-                vec3 s0 = texture2D(tDiffuse, vUv + vec2(float(dx), float(dy)) * texel).rgb;
-                vec3 s1 = texture2D(tDiffuse, vUv + vec2(float(-dx), float(dy)) * texel).rgb;
-                vec3 s2 = texture2D(tDiffuse, vUv + vec2(float(dx), float(-dy)) * texel).rgb;
-                vec3 s3 = texture2D(tDiffuse, vUv + vec2(float(-dx), float(-dy)) * texel).rgb;
-                mean[0] += s0; sq[0] += s0 * s0;
-                mean[1] += s1; sq[1] += s1 * s1;
-                mean[2] += s2; sq[2] += s2 * s2;
-                mean[3] += s3; sq[3] += s3 * s3;
-              }
-            }
-            float minVar = 1e9;
-            vec3 best = vec3(0.0);
-            for (int k = 0; k < 4; k++) {
-              vec3 m = mean[k] / 16.0;
-              vec3 v = abs(sq[k] / 16.0 - m * m);
-              float s = v.r + v.g + v.b;
-              if (s < minVar) { minVar = s; best = m; }
-            }
-            gl_FragColor = vec4(best, 1.0);
-            return;
-          }
-          // Retro PS1 / Lo-Fi: virtual pixel grid + 4x4 Bayer dithering
-          vec2 grid = vec2(320.0, max(180.0, floor(320.0 * uResolution.y / max(uResolution.x, 1.0))));
-          vec2 pix = floor(vUv * grid);
-          vec2 qUv = (pix + 0.5) / grid;
-          vec3 col = texture2D(tDiffuse, qUv).rgb;
-          float d = (bayer4(pix) - 0.5) / 14.0;
-          col = floor(clamp(col + d, 0.0, 1.0) * 14.0 + 0.5) / 14.0;
+
+          // Filmic-friendly saturation & contrast polish in linear space
+          float l = luma(col);
+          col = max(vec3(0.0), mix(vec3(l), col, uSaturation));
+          col = max(vec3(0.0), (col - 0.18) * uContrast + 0.18);
+
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     };
 
-    const composer = new EffectComposer(renderer);
-    composer.addPass(new RenderPass(scene, camera));
-    const stylePass = new ShaderPass(ScenonStyleShader);
-    composer.addPass(stylePass);
-    composer.addPass(new OutputPass());
+    const GRADE_PRESETS = {
+      toon:    { contrast: 1.09, saturation: 1.24, ink: 0.16, outline: '#2d243b' },
+      ink:     { contrast: 1.12, saturation: 1.28, ink: 0.78, outline: '#18111c' },
+      genshin: { contrast: 1.08, saturation: 1.18, ink: 0.12, outline: '#302443' },
+      endfield:{ contrast: 1.04, saturation: 1.03, ink: 0.0,  outline: '#1e2b36' },
+      voxel:   { contrast: 1.07, saturation: 1.14, ink: 0.0,  outline: '#1a1a1f' },
+      lowpoly: { contrast: 1.07, saturation: 1.12, ink: 0.0,  outline: '#1a1a1f' },
+    };
 
-    // Channel visualization shader materials (shows real baked AO / Roughness / Normal maps!)
-    function makeChannelMaterial(origMat, channel) {
-      if (channel === 'wire') {
-        return new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
+    const state = {
+      manifest: null,
+      scene: null,
+      variant: null,
+      displayMode: '3d',
+      mood: 'day',
+      viewMode: 'final',
+      viewIndex: 0,
+      compareLeft: null,
+      compareRight: null,
+      compareSplit: 0.5,
+      touring: false,
+      tourElapsed: 0,
+      walking: false,
+      walkProgress: 0,
+      showWalkPath: false,
+      webglReady: false,
+      activeRoom: null,
+      selectedUid: null,
+      finishesByUid: new Map(),
+      loadToken: 0,
+      zen: false,
+    };
+
+    let toastTimer = null;
+    function showToast(msg, duration = 2200) {
+      clearTimeout(toastTimer);
+      const el = byId('toast');
+      el.textContent = msg;
+      el.classList.add('visible');
+      toastTimer = setTimeout(() => el.classList.remove('visible'), duration);
+    }
+
+    function prettifyUid(uid) {
+      return String(uid || '')
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/_/g, ' ')
+        .trim();
+    }
+
+    function hexColor(value, fallback = '#ffffff') {
+      if (!value) return new THREE.Color(fallback);
+      const s = String(value).startsWith('#') ? String(value) : '#' + String(value);
+      return new THREE.Color(s);
+    }
+
+    function setProgress(fraction, visible) {
+      byId('progressTrack').classList.toggle('active', !!visible);
+      byId('progressFill').style.width = `${Math.round(Math.max(0, Math.min(1, fraction)) * 100)}%`;
+    }
+
+    function activeViews() {
+      if (state.variant?.views?.length) return state.variant.views;
+      return state.scene?.views || [];
+    }
+
+    // ---------------------------------------------------------
+    // Three.js Renderer, Sky IBL & Post-Processing Pipeline
+    // ---------------------------------------------------------
+    let renderer, threeScene, camera, controls, composer, bloomPass, gradePass;
+    let pmrem, hemiLight, sunLight, dynamicLightsGroup;
+    let skyMesh = null;
+    let skyMat = null;
+    let activeEnvRT = null;
+    const gltfLoader = new GLTFLoader();
+    const glbCache = new Map();
+    const raycaster = new THREE.Raycaster();
+    const pointerNDC = new THREE.Vector2();
+    const keysDown = new Set();
+
+    let camTransition = null;
+    const objPosAnims = new Map();
+    const objRotAnims = new Map();
+    const origTransforms = new WeakMap();
+    const liftedGeomCache = new WeakSet();
+    const origMaterials = new WeakMap();
+    const albedoCache = new WeakMap();
+
+    let reticleGroup = null;
+    let walkPathGroup = null;
+    let walkCurve = null;
+    let walkLength = 0;
+    let dragState = null;
+    const _dragPlane = new THREE.Plane();
+    const _dragHit = new THREE.Vector3();
+    const _tmpBox = new THREE.Box3();
+    const _tmpSize = new THREE.Vector3();
+    const _tmpCenter = new THREE.Vector3();
+    const _tmpVec = new THREE.Vector3();
+    const _worldUp = new THREE.Vector3(0, 1, 0);
+
+    function syncHash() {
+      if (!state.scene || !state.variant) return;
+      const tail = state.displayMode === 'compare'
+        ? 'compare'
+        : state.variant.slug === 'genshin_night' ? 'night' : state.variant.slug;
+      const next = `#${state.scene.slug}/${tail}`;
+      if (window.location.hash !== next) {
+        history.replaceState(null, '', next);
       }
-      if (channel === 'albedo') {
-        return new THREE.MeshBasicMaterial({
-          map: origMat.map || null,
-          color: origMat.map ? 0xffffff : origMat.color,
-          side: THREE.DoubleSide,
-        });
-      }
-      if (channel === 'ao' || channel === 'roughness') {
-        const tex = channel === 'ao' ? origMat.aoMap : origMat.roughnessMap;
-        if (!tex) {
-          return new THREE.MeshBasicMaterial({ color: 0x808080, side: THREE.DoubleSide });
-        }
-        const ch = channel === 'ao' ? 0 : 1;
-        return new THREE.ShaderMaterial({
-          side: THREE.DoubleSide,
-          uniforms: { uMap: { value: tex }, uCh: { value: ch } },
-          vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-          fragmentShader: `
-            uniform sampler2D uMap; uniform int uCh; varying vec2 vUv;
+    }
+
+    function parseHash() {
+      const raw = window.location.hash.replace(/^#/, '').trim();
+      if (!raw) return null;
+      const [sceneSlug, second] = raw.split('/');
+      return { sceneSlug: sceneSlug || null, second: second || null };
+    }
+
+    function activeWalkInfo() {
+      return state.variant?.walk || state.scene?.walk || null;
+    }
+
+    function initWebGL() {
+      try {
+        const canvas = byId('viewport');
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.04;
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        threeScene = new THREE.Scene();
+        threeScene.background = new THREE.Color('#090a0d');
+
+        camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.04, 150);
+        controls = new OrbitControls(camera, canvas);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.075;
+        controls.rotateSpeed = 0.62;
+        controls.zoomSpeed = 0.65;
+        controls.panSpeed = 0.65;
+        controls.maxDistance = 8.5;
+        controls.minDistance = 0.55;
+        controls.maxPolarAngle = Math.PI * 0.92;
+
+        skyMat = new THREE.ShaderMaterial({
+          side: THREE.BackSide,
+          depthWrite: false,
+          uniforms: {
+            uTop: { value: new THREE.Color('#8ac1f5') },
+            uHorizon: { value: new THREE.Color('#ffeed0') },
+            uGroundH: { value: new THREE.Color('#e1e8f0') },
+            uGround: { value: new THREE.Color('#8aa6bf') },
+            uIntensity: { value: 1.0 },
+          },
+          vertexShader: `
+            varying vec3 vDir;
             void main() {
-              vec4 t = texture2D(uMap, vUv);
-              float v = (uCh == 0) ? t.r : t.g;
-              gl_FragColor = vec4(vec3(v), 1.0);
+              vDir = normalize(position);
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 uTop;
+            uniform vec3 uHorizon;
+            uniform vec3 uGroundH;
+            uniform vec3 uGround;
+            uniform float uIntensity;
+            varying vec3 vDir;
+            void main() {
+              float y = clamp(vDir.y, -1.0, 1.0);
+              vec3 col = y >= 0.0
+                ? mix(uHorizon, uTop, pow(y, 0.56))
+                : mix(uGroundH, uGround, pow(-y, 0.45));
+              gl_FragColor = vec4(col * uIntensity, 1.0);
             }
           `,
         });
+
+        pmrem = new THREE.PMREMGenerator(renderer);
+        pmrem.compileEquirectangularShader();
+
+        hemiLight = new THREE.HemisphereLight(0xeef2ff, 0x9c8e7c, 1.05);
+        threeScene.add(hemiLight);
+
+        sunLight = new THREE.DirectionalLight(0xffe6bc, 1.5);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.set(2048, 2048);
+        sunLight.shadow.bias = -0.0005;
+        sunLight.shadow.normalBias = 0.025;
+        sunLight.shadow.radius = 2.6;
+        threeScene.add(sunLight);
+        threeScene.add(sunLight.target);
+
+        dynamicLightsGroup = new THREE.Group();
+        threeScene.add(dynamicLightsGroup);
+
+        composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(threeScene, camera));
+        bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.14, 0.45, 1.05);
+        composer.addPass(bloomPass);
+        gradePass = new ShaderPass(ScenonGradeShader);
+        composer.addPass(gradePass);
+        composer.addPass(new OutputPass());
+
+        controls.addEventListener('start', () => {
+          camTransition = null;
+          if (state.touring) setTouring(false);
+          if (state.walking) setWalking(false);
+        });
+
+        // Subtle architectural floor footprint reticle for selected editable objects
+        reticleGroup = new THREE.Group();
+        reticleGroup.visible = false;
+        threeScene.add(reticleGroup);
+
+        // Verified walkable corridor floor overlay
+        walkPathGroup = new THREE.Group();
+        walkPathGroup.visible = false;
+        threeScene.add(walkPathGroup);
+
+        state.webglReady = true;
+      } catch (err) {
+        console.warn('WebGL2 unavailable, falling back to Compare mode:', err);
+        state.webglReady = false;
       }
-      if (channel === 'normal') {
-        if (origMat.normalMap) {
-          return new THREE.MeshBasicMaterial({ map: origMat.normalMap, side: THREE.DoubleSide });
+    }
+
+    function updateSkyAndIBL(topHex, horHex, ghHex, gHex, envIntensity = 1.0, bgEnergy = 1.0) {
+      if (!state.webglReady) return;
+      const top = hexColor(topHex, '#7db4ea');
+      const hor = hexColor(horHex, '#f2e8d8');
+      const gh = hexColor(ghHex, '#d6dde6');
+      const g = hexColor(gHex, '#7d92a6');
+
+      skyMat.uniforms.uTop.value.copy(top);
+      skyMat.uniforms.uHorizon.value.copy(hor);
+      skyMat.uniforms.uGroundH.value.copy(gh);
+      skyMat.uniforms.uGround.value.copy(g);
+      skyMat.uniforms.uIntensity.value = bgEnergy;
+
+      const envScene = new THREE.Scene();
+      const sphere = new THREE.Mesh(new THREE.SphereGeometry(20, 32, 16), skyMat);
+      envScene.add(sphere);
+      if (activeEnvRT) activeEnvRT.dispose();
+      activeEnvRT = pmrem.fromScene(envScene, 0.035);
+      threeScene.environment = activeEnvRT.texture;
+      threeScene.environmentIntensity = envIntensity;
+      sphere.geometry.dispose();
+
+      threeScene.background = hor.clone().lerp(top, 0.35).multiplyScalar(Math.max(0.18, Math.min(1.05, bgEnergy)));
+
+      if (!skyMesh) {
+        skyMesh = new THREE.Mesh(new THREE.SphereGeometry(72, 32, 16), skyMat);
+        threeScene.add(skyMesh);
+      }
+    }
+
+    function godotSunToDirection(eulerDeg) {
+      const rx = THREE.MathUtils.degToRad(eulerDeg[0] || -32);
+      const ry = THREE.MathUtils.degToRad(eulerDeg[1] || 0);
+      const rz = THREE.MathUtils.degToRad(eulerDeg[2] || 0);
+      return new THREE.Vector3(0, 0, 1).applyEuler(new THREE.Euler(rx, ry, rz, 'YXZ')).normalize();
+    }
+
+    function applyLightingForMood(moodKey) {
+      if (!state.webglReady || !state.variant || !state.scene) return;
+      state.mood = moodKey;
+      const lighting = state.variant.lighting || {};
+      const defaults = lighting.env_defaults || {};
+      const moods = lighting.moods || {};
+      const preset = moods[moodKey] || {};
+      const styleKey = state.variant.style_key;
+      const isKitchen = state.scene.slug === 'kitchen';
+      const isPool = state.scene.slug === 'poolside';
+      const isCitrus = state.scene.slug === 'citrus';
+
+      const bMin = new THREE.Vector3().fromArray(state.variant.bounds_min || state.scene.bounds_min);
+      const bMax = new THREE.Vector3().fromArray(state.variant.bounds_max || state.scene.bounds_max);
+      const center = bMin.clone().add(bMax).multiplyScalar(0.5);
+      const span = bMax.clone().sub(bMin).length();
+
+      // Sun
+      const baseSun = lighting.sun || defaults.sun || [-33, 45, 0];
+      const sunAngles = [
+        preset.elevation != null ? preset.elevation : baseSun[0],
+        baseSun[1],
+        baseSun[2],
+      ];
+      sunLight.position.copy(center).addScaledVector(godotSunToDirection(sunAngles), Math.max(8, span));
+      sunLight.target.position.copy(center);
+      const half = Math.max(4.5, span * 0.58);
+      sunLight.shadow.camera.left = -half;
+      sunLight.shadow.camera.right = half;
+      sunLight.shadow.camera.top = half;
+      sunLight.shadow.camera.bottom = -half;
+      sunLight.shadow.camera.near = 0.5;
+      sunLight.shadow.camera.far = Math.max(24, span * 2.5);
+      sunLight.shadow.camera.updateProjectionMatrix();
+
+      const rawSun = preset.sun_energy != null ? preset.sun_energy : (lighting.sun_energy ?? defaults.sun_energy ?? 1.0);
+      const isHearthFacet = state.scene.slug === 'hearth' && (styleKey === 'voxel' || styleKey === 'lowpoly');
+      sunLight.color.copy(hexColor(preset.sun_color || lighting.sun_color || defaults.sun_color, '#ffebd0'));
+      if (isPool) {
+        sunLight.intensity = moodKey === 'night' ? 0.15 : 0.30;
+      } else if (isKitchen) {
+        sunLight.intensity = rawSun * (moodKey === 'night' ? 0.25 : 0.90);
+      } else if (isCitrus) {
+        sunLight.intensity = rawSun * (moodKey === 'night' ? 0.25 : 0.92);
+      } else if (isHearthFacet) {
+        sunLight.intensity = rawSun * (moodKey === 'night' ? 0.25 : 0.55);
+      } else {
+        sunLight.intensity = rawSun * (moodKey === 'night' ? 0.45 : 1.05);
+      }
+
+      // Sky & IBL
+      const bgBase = preset.background || lighting.background;
+      const skyTop = preset.sky_top || lighting.sky_top || defaults.sky_top || bgBase || '#6fa4db';
+      const skyHor = preset.sky_horizon || lighting.sky_horizon || defaults.sky_horizon || bgBase || '#efe4d2';
+      const gndHor = preset.ground_horizon || lighting.ground_horizon || defaults.ground_horizon || '#dfd6c8';
+      const gndBot = preset.sky_ground || lighting.sky_ground || defaults.sky_ground || '#8a9fb0';
+      const bgEnergy = preset.background_energy != null
+        ? preset.background_energy
+        : (defaults.background_energy_multiplier ?? 0.95);
+
+      const envScale = moodKey === 'night'
+        ? 0.34
+        : (isPool ? 0.65 : isHearthFacet ? 0.46 : (styleKey === 'endfield' ? 0.88 : isKitchen ? 0.60 : 0.62));
+      updateSkyAndIBL(skyTop, skyHor, gndHor, gndBot, envScale, moodKey === 'night' ? Math.max(0.24, bgEnergy) : bgEnergy);
+
+      // Hemisphere bounce
+      const ambCol = hexColor(preset.ambient_color || lighting.ambient_color || defaults.ambient_color, '#e2e6fb');
+      const ambRaw = preset.ambient != null ? preset.ambient : (lighting.ambient ?? defaults.ambient ?? 0.35);
+      hemiLight.color.copy(ambCol);
+      hemiLight.groundColor.copy(hexColor(gndHor, '#8a7e72')).multiplyScalar(moodKey === 'night' ? 0.36 : 0.78);
+      if (isPool) {
+        hemiLight.intensity = moodKey === 'night' ? 0.38 : 0.86;
+      } else if (isCitrus) {
+        hemiLight.intensity = moodKey === 'night' ? 0.36 : 0.84;
+      } else if (isKitchen) {
+        hemiLight.intensity = moodKey === 'night' ? 0.34 : 0.78;
+      } else if (isHearthFacet) {
+        hemiLight.intensity = moodKey === 'night' ? 0.30 : 0.56;
+      } else {
+        const baseFill = moodKey === 'night' ? 0.38 : (styleKey === 'endfield' ? 1.05 : 0.96);
+        hemiLight.intensity = Math.max(baseFill, ambRaw * 2.05);
+      }
+
+      // Dynamic interior PointLights (capped cleanly at 8 strongest for WebGL uniform safety)
+      while (dynamicLightsGroup.children.length) {
+        dynamicLightsGroup.remove(dynamicLightsGroup.children[0]);
+      }
+      const lights = lighting.lights || [];
+      if (lights.length) {
+        const pScale = preset.practical ?? 1.0;
+        const wScale = preset.window ?? 1.0;
+        const entries = lights
+          .map((item) => {
+            const isWindow = (item.size || 0) >= 1.0;
+            const energy = (item.energy ?? 0.5) * (isWindow ? wScale : pScale);
+            return { item, raw: energy };
+          })
+          .sort((a, b) => b.raw - a.raw)
+          .slice(0, 8);
+
+        const total = entries.reduce((acc, e) => acc + e.raw, 0);
+        const peak = entries.reduce((acc, e) => Math.max(acc, e.raw), 0);
+        const budget = moodKey === 'day' ? 1.0 : Math.max(1.0, Math.max(peak / 1.8, total / 4.2));
+        const boost = isPool
+          ? (moodKey === 'night' ? 2.2 : 1.75)
+          : isHearthFacet
+            ? (moodKey === 'night' ? 2.0 : 1.35)
+            : (isCitrus || isKitchen)
+              ? (moodKey === 'night' ? 3.2 : (isKitchen ? 1.9 : 2.1))
+              : (moodKey === 'night' ? 5.6 : moodKey === 'golden' ? 4.2 : 3.4);
+
+        for (const e of entries) {
+          const val = (e.raw / budget) * boost;
+          if (val <= 0.03) continue;
+          const pl = new THREE.PointLight(
+            hexColor(e.item.color, '#ffe4b4'),
+            Math.min(isPool ? 12 : isHearthFacet ? 6 : 18, val),
+            Math.max(4.8, (e.item.range || 4.5) * 1.8),
+            1.35
+          );
+          pl.position.fromArray(e.item.at);
+          dynamicLightsGroup.add(pl);
         }
-        return new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
       }
-      return origMat;
+
+      // Exposure & Bloom
+      const baseExp = preset.exposure != null ? preset.exposure : (defaults.tonemap_exposure ?? 1.02);
+      if (moodKey === 'night') renderer.toneMappingExposure = Math.max(0.95, baseExp * 0.96);
+      else if (isHearthFacet) renderer.toneMappingExposure = 0.86;
+      else if (isPool) renderer.toneMappingExposure = 0.92;
+      else if (isCitrus) renderer.toneMappingExposure = 0.92;
+      else if (isKitchen) renderer.toneMappingExposure = 0.92;
+      else renderer.toneMappingExposure = Math.min(1.12, baseExp * 1.04);
+
+      const bloomRaw = preset.bloom_intensity != null ? preset.bloom_intensity : (lighting.bloom_intensity ?? 0.12);
+      bloomPass.strength = isPool ? 0.22 : (isHearthFacet ? 0.08 : Math.min(0.22, Math.max(0.05, bloomRaw * 0.90)));
+      bloomPass.threshold = isPool ? 0.94 : (moodKey === 'night' ? 0.94 : 1.18);
+
+      // Stylized Post-Processing Grade & Ink Contour Pass
+      const gp = GRADE_PRESETS[styleKey] || GRADE_PRESETS.toon;
+      gradePass.uniforms.uContrast.value = gp.contrast;
+      gradePass.uniforms.uSaturation.value = moodKey === 'night' ? gp.saturation * 0.96 : gp.saturation;
+      gradePass.uniforms.uInkStrength.value = state.viewMode === 'final' ? gp.ink : 0.0;
+      gradePass.uniforms.uOutlineColor.value.copy(hexColor(lighting.outline_color || gp.outline, gp.outline));
+
+      document.querySelectorAll('#moodButtons button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.mood === moodKey);
+      });
     }
 
-    const FINISHES = {
-      teal: new THREE.MeshStandardMaterial({ color: 0x2299aa, roughness: 0.38, metalness: 0.05, side: THREE.DoubleSide }),
-      walnut: new THREE.MeshStandardMaterial({ color: 0x7c4d2b, roughness: 0.55, metalness: 0.0, side: THREE.DoubleSide }),
-      slate: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.30, metalness: 0.25, side: THREE.DoubleSide }),
-    };
-
-    const loader = new GLTFLoader();
-    const raycaster = new THREE.Raycaster();
-    const pointer = new THREE.Vector2();
-
-    let manifest = null;
-    let activeSceneMeta = null;
-    let currentRoot = null;
-    let meshes = [];
-    let origMaterials = new Map();
-    let origTransforms = new Map();
-    let activeChannel = 'pbr';
-    let selectedMesh = null;
-    let selectedFinish = 'captured';
-    let movedAside = false;
-    let physState = null; // { mesh, vel: Vector3, angVel: Vector3, floorY, minLocalY }
-
-    let routePlaying = false;
-    let frameIdx = 0;
-    let routeAcc = 0;
-    const keysDown = new Set();
-
-    function applyCameraFrame(idx) {
-      if (!activeSceneMeta || !activeSceneMeta.frames.length) return;
-      frameIdx = ((idx % activeSceneMeta.frames.length) + activeSceneMeta.frames.length) % activeSceneMeta.frames.length;
-      const f = activeSceneMeta.frames[frameIdx];
-      camera.fov = Math.min(Math.max(f.fov || 58, 35), 82);
-      camera.updateProjectionMatrix();
-      camera.position.set(f.pos[0], f.pos[1], f.pos[2]);
-      camera.up.set(f.up[0], f.up[1], f.up[2]).normalize();
-      const target = new THREE.Vector3(f.pos[0] + f.fwd[0] * 1.8, f.pos[1] + f.fwd[1] * 1.8, f.pos[2] + f.fwd[2] * 1.8);
-      controls.target.copy(target);
-      controls.update();
-      updateCamStats();
+    // ---------------------------------------------------------
+    // GLB Loading & Shader-Faithful Material Conversion
+    // ---------------------------------------------------------
+    function resolveOwnerGroup(mesh, editableSet, lockedSet) {
+      let cur = mesh;
+      while (cur) {
+        if (cur.name && (editableSet.has(cur.name) || lockedSet.has(cur.name))) {
+          return { node: cur, uid: cur.name, editable: editableSet.has(cur.name) };
+        }
+        cur = cur.parent;
+      }
+      return null;
     }
 
-    function updateCamStats() {
-      const n = activeSceneMeta ? activeSceneMeta.frames.length : 0;
-      const mode = routePlaying ? 'Playing Route' : 'Orbit / WASD Fly';
-      document.getElementById('camStats').textContent = `Frame ${frameIdx + 1} / ${n} · ${mode}`;
+    async function loadRoomGLB(url) {
+      if (glbCache.has(url)) return glbCache.get(url);
+      const p = new Promise((resolve, reject) => {
+        setProgress(0.08, true);
+        gltfLoader.load(
+          url,
+          (gltf) => {
+            setProgress(1, true);
+            setTimeout(() => setProgress(0, false), 220);
+            resolve(gltf.scene);
+          },
+          (xhr) => {
+            if (xhr.lengthComputable && xhr.total > 0) {
+              setProgress(0.1 + (xhr.loaded / xhr.total) * 0.85, true);
+            }
+          },
+          (err) => {
+            setProgress(0, false);
+            glbCache.delete(url);
+            reject(err);
+          }
+        );
+      });
+      glbCache.set(url, p);
+      return p;
     }
 
-    function refreshMaterials() {
-      for (const m of meshes) {
-        const base = origMaterials.get(m);
-        if (m === selectedMesh && selectedFinish !== 'captured' && activeChannel === 'pbr') {
-          m.material = FINISHES[selectedFinish];
+    // Lift vertex colors once using atelier.gdshader's sqrt(COLOR) brightness response
+    function liftAnimeVertexColors(geometry) {
+      if (!geometry || liftedGeomCache.has(geometry)) return;
+      const colAttr = geometry.attributes?.color;
+      if (!colAttr) return;
+      const arr = colAttr.array;
+      const isFloat = arr instanceof Float32Array;
+      for (let i = 0; i < arr.length; i += colAttr.itemSize) {
+        for (let c = 0; c < 3; c++) {
+          const v = isFloat ? arr[i + c] : arr[i + c] / 255;
+          const lifted = Math.pow(Math.max(0, Math.min(1, v)), 0.84);
+          arr[i + c] = isFloat ? lifted : Math.round(lifted * 255);
+        }
+      }
+      colAttr.needsUpdate = true;
+      liftedGeomCache.add(geometry);
+    }
+
+    function prepareRoomMeshes(root, sceneMeta, variant) {
+      const editableSet = new Set(variant.editable || sceneMeta.editable || []);
+      const lockedSet = new Set(variant.locked || sceneMeta.locked || []);
+      const nodeMats = variant.node_materials || {};
+      const styleKey = variant.style_key;
+      const isAnimeVC = styleKey === 'toon' || styleKey === 'ink';
+      const isFaceted = styleKey === 'voxel' || styleKey === 'lowpoly';
+      const meshes = [];
+      const groups = new Map();
+
+      root.traverse((obj) => {
+        if (obj.name && (editableSet.has(obj.name) || lockedSet.has(obj.name))) {
+          groups.set(obj.name, obj);
+          if (!origTransforms.has(obj)) {
+            origTransforms.set(obj, { pos: obj.position.clone(), quat: obj.quaternion.clone() });
+          }
+        }
+        if (!obj.isMesh) return;
+
+        const owner = resolveOwnerGroup(obj, editableSet, lockedSet);
+        const ownerUid = owner ? owner.uid : obj.name;
+        const meta = nodeMats[ownerUid] || nodeMats[obj.name] || {};
+        const isEnclosure = ENCLOSURE_HINTS.has(ownerUid) || ENCLOSURE_HINTS.has(obj.name);
+
+        if (!origMaterials.has(obj)) {
+          const hasVC = !!(obj.geometry?.attributes?.color);
+          let mat = obj.material;
+
+          if (meta.emission) {
+            const emCol = hexColor(meta.emission);
+            mat = new THREE.MeshStandardMaterial({
+              color: emCol,
+              emissive: emCol,
+              emissiveIntensity: 2.5,
+              roughness: 0.3,
+              metalness: 0.0,
+              side: THREE.DoubleSide,
+            });
+          } else if (isFaceted && hasVC) {
+            const isGlossyWater = typeof meta.roughness === 'number' && meta.roughness < 0.3;
+            mat = new THREE.MeshStandardMaterial({
+              vertexColors: true,
+              roughness: typeof meta.roughness === 'number' ? meta.roughness : 0.84,
+              metalness: isGlossyWater ? 0.14 : 0.0,
+              envMapIntensity: isGlossyWater ? 1.55 : 0.72,
+              flatShading: !isGlossyWater,
+              side: THREE.DoubleSide,
+            });
+          } else if (isAnimeVC && hasVC && (!mat || !mat.map)) {
+            liftAnimeVertexColors(obj.geometry);
+            mat = new THREE.MeshStandardMaterial({
+              vertexColors: true,
+              roughness: 0.82,
+              metalness: 0.0,
+              envMapIntensity: 0.65,
+              side: THREE.DoubleSide,
+            });
+          } else if (mat) {
+            mat = mat.clone();
+            mat.side = THREE.DoubleSide;
+            if (mat.aoMap) mat.aoMapIntensity = styleKey === 'endfield' ? 0.62 : 0.78;
+            if (mat.map) mat.map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+            mat.envMapIntensity = styleKey === 'endfield' ? 1.05 : 0.78;
+          }
+          origMaterials.set(obj, mat);
+          obj.material = mat;
+        }
+
+        obj.receiveShadow = true;
+        obj.castShadow = meta.shadow === false ? false : (!isEnclosure && !meta.emission);
+        obj.userData.owner = owner;
+        meshes.push(obj);
+      });
+
+      return { root, meshes, groups, editableSet, lockedSet };
+    }
+
+    function getAlbedoMaterial(origMat) {
+      if (!origMat) return MASK_LOCKED;
+      if (!albedoCache.has(origMat)) {
+        albedoCache.set(
+          origMat,
+          new THREE.MeshBasicMaterial({
+            map: origMat.map || null,
+            color: origMat.map ? 0xffffff : (origMat.color ? origMat.color.clone() : 0xd8d8d8),
+            vertexColors: !!origMat.vertexColors,
+            side: THREE.DoubleSide,
+          })
+        );
+      }
+      return albedoCache.get(origMat);
+    }
+
+    function refreshAllMaterials() {
+      if (!state.activeRoom) return;
+      for (const mesh of state.activeRoom.meshes) {
+        const base = origMaterials.get(mesh);
+        const owner = mesh.userData.owner;
+        if (state.viewMode === 'wire') mesh.material = WIRE_MAT;
+        else if (state.viewMode === 'albedo') mesh.material = getAlbedoMaterial(base);
+        else if (state.viewMode === 'mask') mesh.material = owner?.editable ? MASK_EDITABLE : MASK_LOCKED;
+        else if (owner?.editable && state.finishesByUid.get(owner.uid) && FINISH_MATERIALS[state.finishesByUid.get(owner.uid)]) {
+          mesh.material = FINISH_MATERIALS[state.finishesByUid.get(owner.uid)];
         } else {
-          m.material = makeChannelMaterial(base, activeChannel);
+          mesh.material = base;
         }
       }
+      const gp = GRADE_PRESETS[state.variant?.style_key] || GRADE_PRESETS.toon;
+      if (gradePass) gradePass.uniforms.uInkStrength.value = state.viewMode === 'final' ? gp.ink : 0.0;
+      byId('maskLegend').hidden = state.viewMode !== 'mask';
+      document.querySelectorAll('#viewModeButtons button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.viewmode === state.viewMode);
+      });
     }
 
-    function resetPart() {
-      physState = null;
-      movedAside = false;
-      document.getElementById('btnMove').textContent = 'E · Move Aside';
-      if (selectedMesh && origTransforms.has(selectedMesh)) {
-        const t = origTransforms.get(selectedMesh);
-        selectedMesh.position.copy(t.pos);
-        selectedMesh.quaternion.copy(t.quat);
-      }
+    // ---------------------------------------------------------
+    // STRICTLY LEVEL CAMERA (up = [0, 1, 0] ALWAYS)
+    // ---------------------------------------------------------
+    function computeCameraPose(view) {
+      const eye = new THREE.Vector3().fromArray(view.eye);
+      const at = new THREE.Vector3().fromArray(view.at);
+      const up = new THREE.Vector3(0, 1, 0); // Always strictly level horizon
+      const dir = at.clone().sub(eye);
+      const dist = dir.length();
+      dir.normalize();
+      const target = eye.clone().addScaledVector(dir, Math.max(1.5, Math.min(4.4, dist)));
+      return { eye, target, up, fov: view.fov || 56 };
     }
 
-    function selectPart(mesh) {
-      resetPart();
-      selectedMesh = mesh;
-      selectedFinish = 'captured';
-      document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('active', b.dataset.finish === 'captured'));
-      const card = document.getElementById('partCard');
-      if (!mesh) {
-        card.classList.remove('visible');
-        refreshMaterials();
+    function applyCameraImmediate(idx) {
+      const views = activeViews();
+      if (!views.length || !state.webglReady) return;
+      state.viewIndex = (idx + views.length) % views.length;
+      const pose = computeCameraPose(views[state.viewIndex]);
+      camTransition = null;
+      controls.enableDamping = false;
+      camera.position.copy(pose.eye);
+      camera.up.copy(pose.up);
+      controls.target.copy(pose.target);
+      camera.fov = pose.fov;
+      camera.updateProjectionMatrix();
+      controls.update();
+      controls.enableDamping = true;
+      updateViewHUD();
+    }
+
+    function transitionToView(idx, duration = 0.72) {
+      const isCmp = state.displayMode === 'compare';
+      const maxViews = isCmp ? (state.scene?.compare_layers?.[0]?.images?.length || 6) : activeViews().length;
+      if (!maxViews) return;
+      state.viewIndex = (idx + maxViews) % maxViews;
+      updateViewHUD();
+
+      if (isCmp) {
+        updateCompareImages();
         return;
       }
-      const ud = mesh.userData || {};
-      const partId = ud.part_id || mesh.name;
-      const tris = mesh.geometry ? Math.round((mesh.geometry.index ? mesh.geometry.index.count : mesh.geometry.attributes.position.count) / 3) : 0;
-      const editable = partId !== 'RoomShell' && !ud.visual_only;
-      document.getElementById('partInfo').innerHTML =
-        `<strong>${partId}</strong> · ${tris.toLocaleString()} tris` +
-        (ud.visual_only ? ' · <span style="color:var(--warn)">[visual-only]</span>' : (editable ? ' · solid editable part' : ' · static shell'));
-      document.getElementById('btnMove').disabled = !editable;
-      document.getElementById('btnToss').disabled = !editable;
-      document.getElementById('btnResetPart').disabled = !editable;
-      card.classList.add('visible');
-      refreshMaterials();
-    }
-
-    function toggleMoveAside() {
-      if (!selectedMesh || selectedMesh.userData.part_id === 'RoomShell' || selectedMesh.userData.visual_only) return;
-      physState = null;
-      const t = origTransforms.get(selectedMesh);
-      if (movedAside) {
-        selectedMesh.position.copy(t.pos);
-        selectedMesh.quaternion.copy(t.quat);
-        movedAside = false;
-        document.getElementById('btnMove').textContent = 'E · Move Aside';
-      } else {
-        const fwd = new THREE.Vector3();
-        camera.getWorldDirection(fwd);
-        fwd.y = 0;
-        if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
-        fwd.normalize();
-        selectedMesh.position.copy(t.pos).addScaledVector(fwd, 1.2);
-        movedAside = true;
-        document.getElementById('btnMove').textContent = 'E · Restore';
+      if (!state.webglReady) return;
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        applyCameraImmediate(state.viewIndex);
+        return;
       }
-    }
-
-    function tossSelected() {
-      if (!selectedMesh || selectedMesh.userData.part_id === 'RoomShell' || selectedMesh.userData.visual_only) return;
-      movedAside = false;
-      document.getElementById('btnMove').textContent = 'E · Move Aside';
-      const fwd = new THREE.Vector3();
-      camera.getWorldDirection(fwd);
-      const vel = fwd.clone().multiplyScalar(2.6);
-      vel.y = Math.max(vel.y, 1.4);
-      selectedMesh.geometry.computeBoundingBox();
-      const bb = selectedMesh.geometry.boundingBox;
-      const floorY = activeSceneMeta ? activeSceneMeta.bounds_min[1] + 0.04 : -1.0;
-      physState = {
-        mesh: selectedMesh,
-        vel,
-        angVel: new THREE.Vector3(1.6, 2.2, -1.2),
-        floorY,
-        minLocalY: bb ? bb.min.y : 0,
+      const pose = computeCameraPose(activeViews()[state.viewIndex]);
+      camTransition = {
+        fromEye: camera.position.clone(),
+        toEye: pose.eye,
+        fromTarget: controls.target.clone(),
+        toTarget: pose.target,
+        fromFov: camera.fov,
+        toFov: pose.fov,
+        elapsed: 0,
+        duration,
       };
     }
 
-    async function loadScene(meta) {
-      const loading = document.getElementById('loading');
-      document.getElementById('loadingText').textContent = `Loading ${meta.label} (${(meta.web_bytes / 1e6).toFixed(1)} MB)…`;
-      loading.classList.remove('hidden');
+    function updateViewHUD() {
+      if (!state.scene) return;
+      const isCmp = state.displayMode === 'compare';
+      const views = activeViews();
+      const total = isCmp ? (state.scene.compare_layers?.[0]?.images?.length || 6) : views.length;
+      const idx = Math.min(state.viewIndex, Math.max(0, total - 1));
+      byId('viewCounter').textContent = `${String(idx + 1).padStart(2, '0')}/${String(total).padStart(2, '0')}`;
+      byId('viewLabel').textContent = views[idx]?.label || `View ${idx + 1}`;
 
-      routePlaying = false;
-      document.getElementById('btnPlay').textContent = 'Space · Play Route';
-      selectPart(null);
-      if (currentRoot) {
-        scene.remove(currentRoot);
-        currentRoot = null;
+      const ticks = byId('camTicks');
+      const tickKey = `${state.scene.slug}:${state.variant?.slug || ''}:${state.displayMode}`;
+      if (ticks.dataset.key !== tickKey || ticks.childElementCount !== total) {
+        ticks.dataset.key = tickKey;
+        ticks.replaceChildren();
+        for (let i = 0; i < total; i++) {
+          const t = document.createElement('button');
+          t.type = 'button';
+          t.className = 'cam-tick';
+          t.title = views[i]?.label || `View ${i + 1}`;
+          t.setAttribute('aria-label', t.title);
+          t.addEventListener('click', () => {
+            setTouring(false);
+            transitionToView(i);
+          });
+          ticks.appendChild(t);
+        }
       }
-      meshes = [];
-      origMaterials.clear();
-      origTransforms.clear();
+      Array.from(ticks.children).forEach((el, i) => el.classList.toggle('active', i === idx));
+    }
 
-      activeSceneMeta = meta;
-      document.getElementById('sceneSubtitle').textContent = meta.subtitle;
-      document.querySelectorAll('#sceneButtons button').forEach(b => b.classList.toggle('active', b.dataset.slug === meta.slug));
+    function setTouring(on) {
+      if (on && state.walking) setWalking(false);
+      state.touring = on && state.displayMode === '3d';
+      state.tourElapsed = 0;
+      byId('tourIconPlay').hidden = state.touring;
+      byId('tourIconPause').hidden = !state.touring;
+      byId('btnTour').classList.toggle('active', state.touring);
+    }
 
-      const gltf = await loader.loadAsync(meta.glb);
-      currentRoot = gltf.scene;
-      scene.add(currentRoot);
+    // ---------------------------------------------------------
+    // Verified Corridor Walk Path & First-Person Walkthrough
+    // ---------------------------------------------------------
+    function rebuildWalkPath() {
+      if (!walkPathGroup) return;
+      while (walkPathGroup.children.length) {
+        const c = walkPathGroup.children[0];
+        c.geometry?.dispose?.();
+        c.material?.dispose?.();
+        walkPathGroup.remove(c);
+      }
+      walkCurve = null;
+      walkLength = 0;
 
-      let autoSelect = null;
-      currentRoot.traverse(obj => {
-        if (!obj.isMesh) return;
-        obj.material.side = THREE.DoubleSide;
-        if (obj.material.aoMap) obj.material.aoMapIntensity = 0.9;
-        meshes.push(obj);
-        origMaterials.set(obj, obj.material);
-        origTransforms.set(obj, { pos: obj.position.clone(), quat: obj.quaternion.clone() });
-        const pid = (obj.userData && obj.userData.part_id) || obj.name;
-        if (pid !== 'RoomShell' && !(obj.userData && obj.userData.visual_only) && !autoSelect) {
-          autoSelect = obj;
+      const info = activeWalkInfo();
+      const hasPts = info && info.points && info.points.length >= 2;
+      byId('btnWalk').hidden = state.displayMode === 'compare' || !hasPts;
+      byId('btnTogglePath').hidden = !hasPts;
+      if (!hasPts) {
+        walkPathGroup.visible = false;
+        return;
+      }
+
+      const vecs = info.points.map((p) => new THREE.Vector3(p[0], info.floor_y + 0.028, p[2]));
+      walkCurve = new THREE.CatmullRomCurve3(vecs, !!info.loop, 'centripetal', 0.45);
+      walkLength = Math.max(0.1, walkCurve.getLength());
+
+      const accent = hexColor(state.variant?.accent || state.scene?.accent || '#f28c38');
+      const sampled = walkCurve.getPoints(Math.max(32, info.points.length * 14));
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(sampled);
+      const lineMat = new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.78 });
+      walkPathGroup.add(new THREE.Line(lineGeo, lineMat));
+
+      // Subtle architectural floor node dots at start & end
+      const markerGeo = new THREE.RingGeometry(0.055, 0.095, 24);
+      markerGeo.rotateX(-Math.PI / 2);
+      const markerMat = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.85, side: THREE.DoubleSide });
+      const mStart = new THREE.Mesh(markerGeo, markerMat);
+      mStart.position.copy(vecs[0]);
+      walkPathGroup.add(mStart);
+      if (!info.loop) {
+        const mEnd = new THREE.Mesh(markerGeo, markerMat);
+        mEnd.position.copy(vecs[vecs.length - 1]);
+        walkPathGroup.add(mEnd);
+      }
+      walkPathGroup.visible = state.displayMode === '3d' && (state.walking || state.showWalkPath);
+    }
+
+    function setWalking(on) {
+      const info = activeWalkInfo();
+      if (on && (!info || !walkCurve || state.displayMode !== '3d')) {
+        showToast('No verified corridor path for this view');
+        return;
+      }
+      if (on) {
+        setTouring(false);
+        camTransition = null;
+        clearSelection();
+      }
+      state.walking = !!on;
+      state.walkProgress = 0;
+      byId('btnWalk').classList.toggle('active', state.walking);
+      byId('btnWalk').textContent = state.walking ? 'Stop' : 'Walk';
+      if (walkPathGroup) {
+        walkPathGroup.visible = state.displayMode === '3d' && (state.walking || state.showWalkPath);
+      }
+      if (state.walking) {
+        showToast('Walking verified corridor · Drag to take control', 2400);
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Architectural Floor Footprint Reticle + Direct Drag / Rotate
+    // ---------------------------------------------------------
+    function updateSelectionReticle() {
+      if (!reticleGroup) return;
+      if (!state.selectedUid || !state.activeRoom || state.displayMode !== '3d') {
+        reticleGroup.visible = false;
+        return;
+      }
+      const node = state.activeRoom.groups.get(state.selectedUid);
+      if (!node) { reticleGroup.visible = false; return; }
+      _tmpBox.setFromObject(node);
+      if (_tmpBox.isEmpty()) { reticleGroup.visible = false; return; }
+
+      while (reticleGroup.children.length) {
+        const c = reticleGroup.children[0];
+        c.geometry?.dispose?.();
+        c.material?.dispose?.();
+        reticleGroup.remove(c);
+      }
+
+      const pad = 0.06;
+      const x0 = _tmpBox.min.x - pad, x1 = _tmpBox.max.x + pad;
+      const z0 = _tmpBox.min.z - pad, z1 = _tmpBox.max.z + pad;
+      const y = _tmpBox.min.y + 0.026;
+      const tick = Math.min(0.18, Math.min(x1 - x0, z1 - z0) * 0.25);
+
+      const verts = [
+        x0, y, z0, x1, y, z0,
+        x1, y, z0, x1, y, z1,
+        x1, y, z1, x0, y, z1,
+        x0, y, z1, x0, y, z0,
+        // Subtle outer corner hairlines
+        x0 - 0.04, y, z0, x0 + tick, y, z0,
+        x0, y, z0 - 0.04, x0, y, z0 + tick,
+        x1 + 0.04, y, z0, x1 - tick, y, z0,
+        x1, y, z0 - 0.04, x1, y, z0 + tick,
+        x0 - 0.04, y, z1, x0 + tick, y, z1,
+        x0, y, z1 + 0.04, x0, y, z1 - tick,
+        x1 + 0.04, y, z1, x1 - tick, y, z1,
+        x1, y, z1 + 0.04, x1, y, z1 - tick,
+      ];
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      const mat = new THREE.LineBasicMaterial({ color: 0x7ed49d, transparent: true, opacity: 0.85, depthTest: false });
+      const lines = new THREE.LineSegments(geo, mat);
+      lines.renderOrder = 8;
+      reticleGroup.add(lines);
+      reticleGroup.visible = true;
+    }
+
+    function restoreObject(uid, immediate = false) {
+      if (!state.activeRoom || !uid) return;
+      const node = state.activeRoom.groups.get(uid);
+      if (!node || !origTransforms.has(node)) return;
+      const orig = origTransforms.get(node);
+      objRotAnims.delete(node);
+      state.finishesByUid.delete(uid);
+      if (immediate) {
+        objPosAnims.delete(node);
+        node.position.copy(orig.pos);
+        node.quaternion.copy(orig.quat);
+        updateSelectionReticle();
+      } else {
+        objPosAnims.set(node, { fromPos: node.position.clone(), toPos: orig.pos.clone(), fromQuat: node.quaternion.clone(), toQuat: orig.quat.clone(), t: 0, dur: 0.38 });
+      }
+    }
+
+    function resetAllObjects() {
+      if (!state.activeRoom) return;
+      for (const uid of state.activeRoom.editableSet) {
+        restoreObject(uid, false);
+      }
+      state.finishesByUid.clear();
+      document.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', s.dataset.finish === 'original'));
+      refreshAllMaterials();
+      showToast('All editable props restored', 1800);
+    }
+
+    function clearSelection() {
+      state.selectedUid = null;
+      byId('objectBar').classList.remove('visible');
+      byId('objectBar').setAttribute('aria-hidden', 'true');
+      if (reticleGroup) reticleGroup.visible = false;
+      if (byId('viewport')) byId('viewport').style.cursor = 'grab';
+      refreshAllMaterials();
+    }
+
+    function selectEditable(uid) {
+      state.selectedUid = uid;
+      byId('objectName').textContent = prettifyUid(uid);
+      const curFin = state.finishesByUid.get(uid) || 'original';
+      document.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', s.dataset.finish === curFin));
+      byId('objectBar').classList.add('visible');
+      byId('objectBar').setAttribute('aria-hidden', 'false');
+      updateSelectionReticle();
+      refreshAllMaterials();
+    }
+
+    function rotateSelected(deg = 45) {
+      if (!state.selectedUid || !state.activeRoom) return;
+      const node = state.activeRoom.groups.get(state.selectedUid);
+      if (!node) return;
+      // Finish any in-flight rotation instantaneously so rapid clicks stay exact.
+      const existing = objRotAnims.get(node);
+      if (existing) {
+        const rem = existing.totalAngle - existing.appliedAngle;
+        if (Math.abs(rem) > 1e-5) {
+          const qRem = new THREE.Quaternion().setFromAxisAngle(_worldUp, rem);
+          node.position.sub(existing.pivot).applyQuaternion(qRem).add(existing.pivot);
+          node.quaternion.premultiply(qRem);
+        }
+        objRotAnims.delete(node);
+      }
+      _tmpBox.setFromObject(node);
+      _tmpBox.getCenter(_tmpCenter);
+      const pivot = new THREE.Vector3(_tmpCenter.x, _tmpBox.min.y, _tmpCenter.z);
+      objRotAnims.set(node, {
+        pivot,
+        totalAngle: THREE.MathUtils.degToRad(deg),
+        appliedAngle: 0,
+        t: 0,
+        dur: 0.22,
+      });
+    }
+
+    // ---------------------------------------------------------
+    // Compare Curtain Logic
+    // ---------------------------------------------------------
+    let openCompareSide = null;
+    function closeCompareMenu() {
+      byId('compareMenu').hidden = true;
+      byId('btnLeftLayer').setAttribute('aria-expanded', 'false');
+      byId('btnRightLayer').setAttribute('aria-expanded', 'false');
+      openCompareSide = null;
+    }
+
+    function openCompareMenu(side, triggerEl) {
+      if (!state.scene) return;
+      if (openCompareSide === side) { closeCompareMenu(); return; }
+      const menu = byId('compareMenu');
+      menu.replaceChildren();
+      const activeSlug = side === 'left' ? state.compareLeft : state.compareRight;
+      for (const layer of state.scene.compare_layers) {
+        const opt = document.createElement('button');
+        opt.type = 'button';
+        opt.className = 'compare-option' + (layer.slug === activeSlug ? ' active' : '');
+        opt.setAttribute('role', 'option');
+        opt.setAttribute('aria-selected', String(layer.slug === activeSlug));
+        const sq = document.createElement('span');
+        sq.className = 'accent-square';
+        sq.style.background = layer.accent;
+        const lbl = document.createElement('span');
+        lbl.textContent = layer.label;
+        opt.append(sq, lbl);
+        opt.addEventListener('click', () => {
+          if (side === 'left') state.compareLeft = layer.slug;
+          else state.compareRight = layer.slug;
+          closeCompareMenu();
+          updateCompareImages();
+        });
+        menu.appendChild(opt);
+      }
+      menu.hidden = false;
+      const rect = triggerEl.getBoundingClientRect();
+      const mw = menu.offsetWidth || 168;
+      menu.style.left = `${Math.max(12, Math.min(window.innerWidth - mw - 12, rect.left))}px`;
+      menu.style.bottom = `${window.innerHeight - rect.top + 8}px`;
+      triggerEl.setAttribute('aria-expanded', 'true');
+      openCompareSide = side;
+    }
+
+    function setCompareSplit(frac) {
+      state.compareSplit = Math.max(0.02, Math.min(0.98, frac));
+      const pct = `${(state.compareSplit * 100).toFixed(2)}%`;
+      byId('compareRight').style.clipPath = `inset(0 0 0 ${pct})`;
+      byId('compareDivider').style.left = pct;
+
+      const fw = byId('compareFrame').clientWidth || window.innerWidth;
+      const x = state.compareSplit * fw;
+      byId('compareTagLeft').classList.toggle('fade', x < 165);
+      byId('compareTagRight').classList.toggle('fade', fw - x < 165);
+    }
+
+    function updateCompareImages() {
+      const layers = state.scene?.compare_layers || [];
+      if (!layers.length) return;
+      const left = layers.find((l) => l.slug === state.compareLeft) || layers[0];
+      const right = layers.find((l) => l.slug === state.compareRight) || layers[Math.min(1, layers.length - 1)];
+      const idx = Math.min(state.viewIndex, left.images.length - 1);
+      byId('compareLeft').src = left.images[idx];
+      byId('compareRight').src = right.images[idx];
+      byId('compareLabelLeft').textContent = left.label;
+      byId('compareLabelRight').textContent = right.label;
+      byId('compareDotLeft').style.background = left.accent;
+      byId('compareDotRight').style.background = right.accent;
+      byId('leftLayerText').textContent = left.label;
+      byId('rightLayerText').textContent = right.label;
+      byId('leftLayerDot').style.background = left.accent;
+      byId('rightLayerDot').style.background = right.accent;
+      setCompareSplit(state.compareSplit);
+    }
+
+    function resetCompareDefaults(sceneMeta) {
+      closeCompareMenu();
+      const layers = sceneMeta.compare_layers || [];
+      state.compareLeft = layers[0]?.slug || null;
+      state.compareRight = layers[1]?.slug || layers[0]?.slug || null;
+    }
+
+    function bindCompareDrag() {
+      const frame = byId('compareFrame');
+      let dragging = false;
+      const move = (e) => {
+        const rect = frame.getBoundingClientRect();
+        if (rect.width > 0) setCompareSplit((e.clientX - rect.left) / rect.width);
+      };
+      frame.addEventListener('pointerdown', (e) => { dragging = true; frame.setPointerCapture(e.pointerId); move(e); });
+      frame.addEventListener('pointermove', (e) => { if (dragging) move(e); });
+      frame.addEventListener('pointerup', (e) => { dragging = false; if (frame.hasPointerCapture(e.pointerId)) frame.releasePointerCapture(e.pointerId); });
+      frame.addEventListener('pointercancel', () => { dragging = false; });
+    }
+
+    // ---------------------------------------------------------
+    // Mode, Scene & Variant Loading
+    // ---------------------------------------------------------
+    function setDisplayMode(mode) {
+      const canCompare = (state.scene?.compare_layers?.length || 0) >= 2;
+      if (mode === 'compare' && !canCompare) {
+        showToast('No aligned compare layers for this world');
+        return;
+      }
+      if (mode === '3d' && !state.webglReady) mode = 'compare';
+
+      state.displayMode = mode;
+      const isCmp = mode === 'compare';
+      if (isCmp) {
+        setTouring(false);
+        setWalking(false);
+        clearSelection();
+        const maxC = state.scene.compare_layers[0].images.length;
+        if (state.viewIndex >= maxC) state.viewIndex = 0;
+        updateCompareImages();
+      } else {
+        closeCompareMenu();
+        if (state.scene && state.activeRoom) applyCameraImmediate(state.viewIndex);
+      }
+
+      byId('mode3D').classList.toggle('active', !isCmp);
+      byId('mode3D').setAttribute('aria-selected', String(!isCmp));
+      byId('modeCompare').classList.toggle('active', isCmp);
+      byId('modeCompare').setAttribute('aria-selected', String(isCmp));
+      byId('compareStage').classList.toggle('active', isCmp);
+      byId('compareStage').setAttribute('aria-hidden', String(!isCmp));
+      byId('styleTabs').hidden = isCmp;
+      byId('compareControls').hidden = !isCmp;
+      byId('btnTour').hidden = isCmp;
+      byId('btnWalk').hidden = isCmp || !activeWalkInfo()?.points?.length;
+      if (walkPathGroup) walkPathGroup.visible = !isCmp && (state.walking || state.showWalkPath);
+      byId('moodSection').hidden = isCmp;
+      byId('viewModeSection').hidden = isCmp;
+      updatePlacardAndInspect(state.scene, state.variant);
+      updateViewHUD();
+      syncHash();
+    }
+
+    function renderStyleTabs(sceneMeta) {
+      const holder = byId('styleTabs');
+      holder.replaceChildren();
+      for (const v of sceneMeta.variants) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'style-tab';
+        btn.dataset.variant = v.slug;
+        btn.style.setProperty('--dot', v.accent);
+        const dot = document.createElement('span');
+        dot.className = 'tab-dot';
+        const txt = document.createElement('span');
+        txt.textContent = v.label;
+        btn.append(dot, txt);
+        btn.addEventListener('click', () => loadVariant(sceneMeta, v, { keepCamera: true }));
+        holder.appendChild(btn);
+      }
+    }
+
+    function updatePlacardAndInspect(sceneMeta, variant) {
+      byId('sceneIndex').textContent = sceneMeta.index;
+      byId('sceneTitle').textContent = sceneMeta.title;
+      const metaLeft = sceneMeta.slug === 'poolside' ? 'Bathhouse' : sceneMeta.category;
+      const metaRight = state.displayMode === 'compare' ? 'Compare' : variant.label;
+      byId('sceneMeta').textContent = `${metaLeft}  ·  ${metaRight}`;
+      byId('intentText').textContent = sceneMeta.intent || 'Editable stylized 3D world generated by Scenon.';
+      const ed = (variant.editable || sceneMeta.editable || []).length;
+      const lk = (variant.locked || sceneMeta.locked || []).length;
+      const tris = variant.triangles ? `${Math.round(variant.triangles / 1000)}k tris` : '';
+      byId('intentStats').textContent = [tris, `${ed} editable`, `${lk} locked`].filter(Boolean).join('  ·  ');
+      byId('modeCompare').disabled = (sceneMeta.compare_layers?.length || 0) < 2;
+    }
+
+    async function loadVariant(sceneMeta, variant, { keepCamera = false } = {}) {
+      const token = ++state.loadToken;
+      const prevGlb = state.variant?.glb;
+      const prevSceneSlug = state.scene?.slug;
+      const prevHadCustomViews = !!(state.variant?.views?.length);
+      const nextHasCustomViews = !!(variant.views?.length);
+
+      state.scene = sceneMeta;
+      state.variant = variant;
+      document.documentElement.style.setProperty('--accent', variant.accent);
+
+      document.querySelectorAll('.chapter-btn').forEach((b) => b.classList.toggle('active', b.dataset.scene === sceneMeta.slug));
+      document.querySelectorAll('.style-tab').forEach((b) => b.classList.toggle('active', b.dataset.variant === variant.slug));
+      updatePlacardAndInspect(sceneMeta, variant);
+
+      const poster = byId('poster');
+      const needResetCam = !keepCamera || prevSceneSlug !== sceneMeta.slug || prevHadCustomViews !== nextHasCustomViews;
+
+      if (prevSceneSlug !== sceneMeta.slug || prevGlb !== variant.glb) {
+        poster.src = variant.poster;
+        poster.classList.remove('hidden');
+        setWalking(false);
+        clearSelection();
+        state.finishesByUid.clear();
+      }
+      if (needResetCam) state.viewIndex = 0;
+      syncHash();
+
+      if (!state.webglReady) {
+        setDisplayMode('compare');
+        return;
+      }
+
+      // Instant zero-download swap for shared GLBs (Citrus Toon↔Ink, Hearth Genshin↔Night, Kitchen Toon↔Ink)
+      if (prevSceneSlug === sceneMeta.slug && prevGlb === variant.glb && state.activeRoom) {
+        applyLightingForMood(variant.default_mood || 'day');
+        refreshAllMaterials();
+        rebuildWalkPath();
+        updateViewHUD();
+        return;
+      }
+
+      try {
+        const glbRoot = await loadRoomGLB(variant.glb);
+        if (token !== state.loadToken) return;
+
+        if (state.activeRoom) threeScene.remove(state.activeRoom.root);
+        state.activeRoom = prepareRoomMeshes(glbRoot, sceneMeta, variant);
+        threeScene.add(state.activeRoom.root);
+
+        applyLightingForMood(variant.default_mood || 'day');
+        rebuildWalkPath();
+        if (needResetCam) applyCameraImmediate(0);
+        else updateViewHUD();
+        refreshAllMaterials();
+
+        composer.render();
+        requestAnimationFrame(() => {
+          if (token === state.loadToken) poster.classList.add('hidden');
+        });
+      } catch (err) {
+        console.error('GLB load failed:', err);
+        if (token === state.loadToken) {
+          poster.classList.add('hidden');
+          showToast('Live 3D unavailable — showing compare views');
+          setDisplayMode('compare');
+        }
+      }
+    }
+
+    async function loadScene(sceneMeta, variantSlug = null, forceMode = null) {
+      setTouring(false);
+      setWalking(false);
+      renderStyleTabs(sceneMeta);
+      resetCompareDefaults(sceneMeta);
+      const targetSlug = variantSlug || sceneMeta.default_variant;
+      const defVar = sceneMeta.variants.find((v) => v.slug === targetSlug) || sceneMeta.variants[0];
+      const nextMode = forceMode || state.displayMode;
+
+      if (nextMode === 'compare' && (sceneMeta.compare_layers?.length || 0) >= 2) {
+        state.scene = sceneMeta;
+        state.variant = defVar;
+        state.viewIndex = 0;
+        document.documentElement.style.setProperty('--accent', defVar.accent);
+        document.querySelectorAll('.chapter-btn').forEach((b) => b.classList.toggle('active', b.dataset.scene === sceneMeta.slug));
+        setDisplayMode('compare');
+        if (state.webglReady) loadRoomGLB(defVar.glb).catch(() => {});
+        return;
+      }
+      if (state.displayMode === 'compare') setDisplayMode('3d');
+      await loadVariant(sceneMeta, defVar, { keepCamera: false });
+      updateViewHUD();
+      syncHash();
+    }
+
+    // ---------------------------------------------------------
+    // UI Wiring & Shortcuts
+    // ---------------------------------------------------------
+    function setInspectOpen(open) {
+      if (open) setAboutOpen(false);
+      const panel = byId('inspectPanel');
+      panel.classList.toggle('open', open);
+      panel.setAttribute('aria-hidden', String(!open));
+      byId('btnInspect').classList.toggle('active', open);
+      byId('btnInspect').setAttribute('aria-expanded', String(open));
+    }
+
+    function setAboutOpen(open) {
+      if (open) {
+        const ip = byId('inspectPanel');
+        ip.classList.remove('open');
+        ip.setAttribute('aria-hidden', 'true');
+        byId('btnInspect').classList.remove('active');
+        byId('btnInspect').setAttribute('aria-expanded', 'false');
+      }
+      const panel = byId('aboutPanel');
+      panel.classList.toggle('open', open);
+      panel.setAttribute('aria-hidden', String(!open));
+      byId('btnAbout').classList.toggle('active', open);
+      byId('btnAbout').setAttribute('aria-expanded', String(open));
+    }
+
+    function setZen(on) {
+      state.zen = on;
+      document.body.classList.toggle('zen', on);
+      if (on) { setInspectOpen(false); setAboutOpen(false); showToast('Press H to restore UI', 1600); }
+    }
+
+    function bindEvents() {
+      byId('mode3D').addEventListener('click', () => setDisplayMode('3d'));
+      byId('modeCompare').addEventListener('click', () => setDisplayMode('compare'));
+      byId('btnInspect').addEventListener('click', () => setInspectOpen(!byId('inspectPanel').classList.contains('open')));
+      byId('btnAbout').addEventListener('click', () => setAboutOpen(!byId('aboutPanel').classList.contains('open')));
+      byId('btnCopyCli').addEventListener('click', async () => {
+        const text = byId('cliSample').textContent;
+        const btn = byId('btnCopyCli');
+        try {
+          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+          else {
+            const ta = document.createElement('textarea');
+            ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0';
+            document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+          }
+          btn.textContent = 'Copied';
+          setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+        } catch { showToast('Copy failed — select manually'); }
+      });
+      byId('btnPrev').addEventListener('click', () => { setTouring(false); setWalking(false); transitionToView(state.viewIndex - 1); });
+      byId('btnNext').addEventListener('click', () => { setTouring(false); setWalking(false); transitionToView(state.viewIndex + 1); });
+      byId('btnTour').addEventListener('click', () => setTouring(!state.touring));
+      byId('btnWalk').addEventListener('click', () => setWalking(!state.walking));
+      byId('btnTogglePath').addEventListener('click', () => {
+        state.showWalkPath = !state.showWalkPath;
+        byId('btnTogglePath').classList.toggle('active', state.showWalkPath);
+        if (walkPathGroup) walkPathGroup.visible = state.displayMode === '3d' && (state.walking || state.showWalkPath);
+      });
+      byId('btnResetAll').addEventListener('click', resetAllObjects);
+
+      byId('btnLeftLayer').addEventListener('click', (e) => { e.stopPropagation(); openCompareMenu('left', e.currentTarget); });
+      byId('btnRightLayer').addEventListener('click', (e) => { e.stopPropagation(); openCompareMenu('right', e.currentTarget); });
+      document.addEventListener('click', (e) => { if (openCompareSide && !byId('compareMenu').contains(e.target)) closeCompareMenu(); });
+      byId('btnSwapLayers').addEventListener('click', () => {
+        closeCompareMenu();
+        const tmp = state.compareLeft; state.compareLeft = state.compareRight; state.compareRight = tmp;
+        updateCompareImages();
+      });
+
+      document.querySelectorAll('#moodButtons button').forEach((btn) => {
+        btn.addEventListener('click', () => applyLightingForMood(btn.dataset.mood));
+      });
+      document.querySelectorAll('#viewModeButtons button').forEach((btn) => {
+        btn.addEventListener('click', () => { state.viewMode = btn.dataset.viewmode; refreshAllMaterials(); });
+      });
+
+      byId('btnRotate').addEventListener('click', () => rotateSelected(45));
+      byId('btnResetObj').addEventListener('click', () => {
+        if (!state.selectedUid) return;
+        restoreObject(state.selectedUid, false);
+        document.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', s.dataset.finish === 'original'));
+        refreshAllMaterials();
+      });
+      byId('btnCloseObj').addEventListener('click', clearSelection);
+      document.querySelectorAll('.swatch').forEach((sw) => {
+        sw.addEventListener('click', () => {
+          if (!state.selectedUid) return;
+          const fin = sw.dataset.finish;
+          if (fin === 'original') state.finishesByUid.delete(state.selectedUid);
+          else state.finishesByUid.set(state.selectedUid, fin);
+          document.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('active', s === sw));
+          refreshAllMaterials();
+        });
+      });
+
+      const canvas = byId('viewport');
+      let dx = 0, dy = 0;
+      const updatePointerNDC = (e) => {
+        pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+        pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      };
+
+      canvas.addEventListener('pointerdown', (e) => {
+        dx = e.clientX; dy = e.clientY;
+        if (state.displayMode !== '3d' || !state.activeRoom || e.button !== 0) return;
+        if (state.selectedUid) {
+          updatePointerNDC(e);
+          raycaster.setFromCamera(pointerNDC, camera);
+          const hits = raycaster.intersectObjects(state.activeRoom.meshes, false);
+          const hit = hits[0];
+          if (hit && hit.object.userData.owner?.uid === state.selectedUid && hit.object.userData.owner.editable) {
+            const node = state.activeRoom.groups.get(state.selectedUid);
+            if (node) {
+              _dragPlane.setFromNormalAndCoplanarPoint(_worldUp, hit.point);
+              if (raycaster.ray.intersectPlane(_dragPlane, _dragHit)) {
+                objPosAnims.delete(node);
+                dragState = {
+                  node,
+                  pointerId: e.pointerId,
+                  offset: node.position.clone().sub(_dragHit),
+                  fixedY: node.position.y,
+                  moved: false,
+                };
+                controls.enabled = false;
+                canvas.setPointerCapture(e.pointerId);
+                canvas.style.cursor = 'grabbing';
+              }
+            }
+          }
         }
       });
 
-      applyCameraFrame(meta.start_frame || 0);
-      refreshMaterials();
-      if (autoSelect) selectPart(autoSelect);
-      loading.classList.add('hidden');
+      canvas.addEventListener('pointermove', (e) => {
+        if (state.displayMode !== '3d' || !state.activeRoom) return;
+        if (dragState) {
+          updatePointerNDC(e);
+          raycaster.setFromCamera(pointerNDC, camera);
+          if (raycaster.ray.intersectPlane(_dragPlane, _dragHit)) {
+            const nextPos = _dragHit.clone().add(dragState.offset);
+            const bMin = state.variant?.bounds_min || state.scene.bounds_min;
+            const bMax = state.variant?.bounds_max || state.scene.bounds_max;
+            nextPos.x = THREE.MathUtils.clamp(nextPos.x, bMin[0] + 0.35, bMax[0] - 0.35);
+            nextPos.z = THREE.MathUtils.clamp(nextPos.z, bMin[2] + 0.35, bMax[2] - 0.35);
+            nextPos.y = dragState.fixedY;
+            dragState.node.position.copy(nextPos);
+            dragState.moved = true;
+            updateSelectionReticle();
+          }
+          return;
+        }
+        // Subtle tactile cursor affordance when hovering over the selected editable object
+        if (state.selectedUid) {
+          updatePointerNDC(e);
+          raycaster.setFromCamera(pointerNDC, camera);
+          const hits = raycaster.intersectObjects(state.activeRoom.meshes, false);
+          const overSelected = hits[0]?.object?.userData?.owner?.uid === state.selectedUid;
+          canvas.style.cursor = overSelected ? 'move' : 'grab';
+        }
+      });
+
+      const finishPointer = (e) => {
+        if (dragState) {
+          const wasMoved = dragState.moved;
+          if (canvas.hasPointerCapture(dragState.pointerId)) canvas.releasePointerCapture(dragState.pointerId);
+          dragState = null;
+          controls.enabled = true;
+          canvas.style.cursor = 'grab';
+          if (wasMoved || Math.hypot(e.clientX - dx, e.clientY - dy) > 5) return;
+        }
+        if (state.displayMode !== '3d' || !state.activeRoom || Math.hypot(e.clientX - dx, e.clientY - dy) > 5) return;
+        updatePointerNDC(e);
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObjects(state.activeRoom.meshes, false);
+        if (!hits.length) { clearSelection(); return; }
+        const owner = hits[0].object.userData.owner;
+        if (!owner) clearSelection();
+        else if (owner.editable) selectEditable(owner.uid);
+        else showToast(`${prettifyUid(owner.uid)} · Locked by design intent`, 2200);
+      };
+      canvas.addEventListener('pointerup', finishPointer);
+      canvas.addEventListener('pointercancel', finishPointer);
+
+      window.addEventListener('keydown', (e) => {
+        if (e.target.tagName === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey) return;
+        keysDown.add(e.code);
+        if (e.repeat && e.code !== 'ArrowLeft' && e.code !== 'ArrowRight') return;
+        if (e.code === 'KeyH') setZen(!state.zen);
+        else if (e.code === 'KeyC') setDisplayMode(state.displayMode === '3d' ? 'compare' : '3d');
+        else if (e.code === 'KeyR' && state.displayMode === '3d' && state.selectedUid) rotateSelected(45);
+        else if (e.code === 'Space' && state.displayMode === '3d') { e.preventDefault(); setTouring(!state.touring); }
+        else if (e.code === 'ArrowLeft') { setTouring(false); setWalking(false); transitionToView(state.viewIndex - 1); }
+        else if (e.code === 'ArrowRight') { setTouring(false); setWalking(false); transitionToView(state.viewIndex + 1); }
+        else if (e.code === 'Escape') {
+          if (openCompareSide) closeCompareMenu();
+          else if (byId('aboutPanel').classList.contains('open')) setAboutOpen(false);
+          else if (byId('inspectPanel').classList.contains('open')) setInspectOpen(false);
+          else clearSelection();
+        }
+      });
+
+      window.addEventListener('hashchange', () => {
+        if (!state.manifest) return;
+        const parsed = parseHash();
+        if (!parsed) return;
+        const sceneMeta = state.manifest.scenes.find((s) => s.slug === parsed.sceneSlug);
+        if (!sceneMeta) return;
+        if (parsed.second === 'compare') loadScene(sceneMeta, null, 'compare');
+        else {
+          const q = (parsed.second || '').toLowerCase();
+          const matched = q ? sceneMeta.variants.find((v) => v.slug === q || v.label.toLowerCase() === q || v.slug.endsWith('_' + q)) : null;
+          loadScene(sceneMeta, matched?.slug || null, '3d');
+        }
+      });
+      window.addEventListener('keyup', (e) => keysDown.delete(e.code));
+      window.addEventListener('blur', () => keysDown.clear());
+
+      window.addEventListener('resize', () => {
+        if (state.webglReady) {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+          composer.setSize(window.innerWidth, window.innerHeight);
+          bloomPass.setSize(window.innerWidth, window.innerHeight);
+          gradePass.uniforms.uResolution.value.set(window.innerWidth, window.innerHeight);
+        }
+        setCompareSplit(state.compareSplit);
+      });
+
+      bindCompareDrag();
     }
 
-    // Event bindings
-    document.querySelectorAll('#styleButtons button').forEach(btn => {
-      btn.addEventListener('click', () => setStyle(Number(btn.dataset.style)));
-    });
-    document.querySelectorAll('#channelButtons button').forEach(btn => {
-      btn.addEventListener('click', () => {
-        activeChannel = btn.dataset.channel;
-        document.querySelectorAll('#channelButtons button').forEach(b => b.classList.toggle('active', b === btn));
-        refreshMaterials();
-      });
-    });
-    document.querySelectorAll('.swatch').forEach(btn => {
-      btn.addEventListener('click', () => {
-        selectedFinish = btn.dataset.finish;
-        document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('active', b === btn));
-        refreshMaterials();
-      });
-    });
-
-    function setStyle(idx) {
-      stylePass.uniforms.uStyle.value = idx;
-      document.querySelectorAll('#styleButtons button').forEach(b => b.classList.toggle('active', Number(b.dataset.style) === idx));
-    }
-
-    document.getElementById('btnPlay').addEventListener('click', () => {
-      routePlaying = !routePlaying;
-      document.getElementById('btnPlay').textContent = routePlaying ? 'Space · Pause' : 'Space · Play Route';
-      updateCamStats();
-    });
-    document.getElementById('btnPrev').addEventListener('click', () => { routePlaying = false; applyCameraFrame(frameIdx - 1); });
-    document.getElementById('btnNext').addEventListener('click', () => { routePlaying = false; applyCameraFrame(frameIdx + 1); });
-    document.getElementById('btnResetCam').addEventListener('click', () => {
-      routePlaying = false;
-      applyCameraFrame(activeSceneMeta ? (activeSceneMeta.start_frame || 0) : 0);
-    });
-    document.getElementById('btnMove').addEventListener('click', toggleMoveAside);
-    document.getElementById('btnToss').addEventListener('click', tossSelected);
-    document.getElementById('btnResetPart').addEventListener('click', resetPart);
-
-    // Click to pick part (distinguish click vs orbit drag)
-    let downPos = null;
-    canvas.addEventListener('pointerdown', e => { downPos = { x: e.clientX, y: e.clientY }; });
-    canvas.addEventListener('pointerup', e => {
-      if (!downPos || Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) return;
-      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
-      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
-      raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(meshes, false);
-      if (hits.length) selectPart(hits[0].object);
-    });
-
-    window.addEventListener('keydown', e => {
-      if (e.target.tagName === 'INPUT') return;
-      keysDown.add(e.code);
-      if (e.code === 'Digit1') setStyle(0);
-      else if (e.code === 'Digit2') setStyle(1);
-      else if (e.code === 'Digit3') setStyle(2);
-      else if (e.code === 'Digit4') setStyle(3);
-      else if (e.code === 'Space') { e.preventDefault(); document.getElementById('btnPlay').click(); }
-      else if (e.code === 'ArrowLeft') { routePlaying = false; applyCameraFrame(frameIdx - 1); }
-      else if (e.code === 'ArrowRight') { routePlaying = false; applyCameraFrame(frameIdx + 1); }
-      else if (e.code === 'KeyE' && !keysDown.has('ShiftLeft')) toggleMoveAside();
-      else if (e.code === 'KeyT') tossSelected();
-      else if (e.code === 'KeyR') resetPart();
-    });
-    window.addEventListener('keyup', e => keysDown.delete(e.code));
-
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-      composer.setSize(window.innerWidth, window.innerHeight);
-      stylePass.uniforms.uResolution.value.set(window.innerWidth, window.innerHeight);
-    });
-
+    // ---------------------------------------------------------
+    // Main Render Loop
+    // ---------------------------------------------------------
     const clock = new THREE.Clock();
+    const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
     function animate() {
       requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05);
+      if (!state.webglReady || state.displayMode !== '3d') return;
 
-      // Route playback
-      if (routePlaying && activeSceneMeta && activeSceneMeta.frames.length > 1) {
-        routeAcc += dt;
-        if (routeAcc >= 0.14) {
-          routeAcc = 0;
-          applyCameraFrame(frameIdx + 1);
-        }
+      if (camTransition) {
+        camTransition.elapsed += dt;
+        const p = Math.min(1, camTransition.elapsed / camTransition.duration);
+        const e = ease(p);
+        camera.position.lerpVectors(camTransition.fromEye, camTransition.toEye, e);
+        controls.target.lerpVectors(camTransition.fromTarget, camTransition.toTarget, e);
+        camera.up.set(0, 1, 0);
+        camera.fov = THREE.MathUtils.lerp(camTransition.fromFov, camTransition.toFov, e);
+        camera.updateProjectionMatrix();
+        if (p >= 1) camTransition = null;
       }
 
-      // WASD + Q/E free fly
+      if (state.walking && walkCurve) {
+        const info = activeWalkInfo();
+        const speed = 0.85; // Calm architectural walking pace (m/s)
+        state.walkProgress += (speed * dt) / walkLength;
+        if (info.loop) {
+          state.walkProgress = state.walkProgress % 1.0;
+        } else if (state.walkProgress >= 1.0) {
+          state.walkProgress = 1.0;
+          setWalking(false);
+        }
+        const t = Math.min(1, Math.max(0, state.walkProgress));
+        const pos = walkCurve.getPointAt(t);
+        const eyePos = _tmpVec.set(pos.x, info.eye_y, pos.z);
+        camera.position.lerp(eyePos, Math.min(1, dt * 6.0));
+        camera.up.set(0, 1, 0);
+
+        const lookT = info.loop ? (t + 0.08) % 1.0 : Math.min(1.0, t + 0.14);
+        const ahead = walkCurve.getPointAt(lookT);
+        const lookGoal = new THREE.Vector3(ahead.x, info.eye_y - 0.08, ahead.z);
+        if (info.look_focus) {
+          lookGoal.lerp(new THREE.Vector3().fromArray(info.look_focus), info.loop ? 0.68 : 0.45);
+        }
+        controls.target.lerp(lookGoal, Math.min(1, dt * 4.5));
+      }
+
+      if (state.touring && !camTransition && !state.walking) {
+        state.tourElapsed += dt;
+        if (state.tourElapsed >= 3.2) { state.tourElapsed = 0; transitionToView(state.viewIndex + 1, 1.3); }
+      }
+
+      for (const [node, anim] of objPosAnims.entries()) {
+        anim.t += dt;
+        const p = Math.min(1, anim.t / anim.dur);
+        const e = ease(p);
+        node.position.lerpVectors(anim.fromPos, anim.toPos, e);
+        node.quaternion.slerpQuaternions(anim.fromQuat, anim.toQuat, e);
+        if (state.selectedUid && state.activeRoom?.groups.get(state.selectedUid) === node) updateSelectionReticle();
+        if (p >= 1) objPosAnims.delete(node);
+      }
+
+      for (const [node, anim] of objRotAnims.entries()) {
+        anim.t += dt;
+        const p = Math.min(1, anim.t / anim.dur);
+        const targetAngle = anim.totalAngle * ease(p);
+        const delta = targetAngle - anim.appliedAngle;
+        anim.appliedAngle = targetAngle;
+        const qStep = new THREE.Quaternion().setFromAxisAngle(_worldUp, delta);
+        node.position.sub(anim.pivot).applyQuaternion(qStep).add(anim.pivot);
+        node.quaternion.premultiply(qStep);
+        if (state.selectedUid && state.activeRoom?.groups.get(state.selectedUid) === node) updateSelectionReticle();
+        if (p >= 1) objRotAnims.delete(node);
+      }
+
       const speed = 2.0 * dt;
       const fwd = new THREE.Vector3();
       camera.getWorldDirection(fwd);
-      const right = new THREE.Vector3().crossVectors(fwd, camera.up).normalize();
+      const right = new THREE.Vector3().crossVectors(fwd, _worldUp).normalize();
       const move = new THREE.Vector3();
       if (keysDown.has('KeyW')) move.addScaledVector(fwd, speed);
       if (keysDown.has('KeyS')) move.addScaledVector(fwd, -speed);
       if (keysDown.has('KeyD')) move.addScaledVector(right, speed);
       if (keysDown.has('KeyA')) move.addScaledVector(right, -speed);
       if (keysDown.has('KeyQ')) move.y -= speed;
-      if (keysDown.has('ShiftLeft') && keysDown.has('KeyE')) move.y += speed;
+      if (keysDown.has('KeyE')) move.y += speed;
       if (move.lengthSq() > 0) {
-        routePlaying = false;
+        camTransition = null;
+        if (state.touring) setTouring(false);
+        if (state.walking) setWalking(false);
         camera.position.add(move);
         controls.target.add(move);
       }
 
-      // Simple rigid-body toss & floor bounce simulation
-      if (physState) {
-        physState.vel.y -= 9.8 * dt;
-        physState.mesh.position.addScaledVector(physState.vel, dt);
-        physState.mesh.rotation.x += physState.angVel.x * dt;
-        physState.mesh.rotation.y += physState.angVel.y * dt;
-        physState.mesh.rotation.z += physState.angVel.z * dt;
-        const bottom = physState.mesh.position.y + physState.minLocalY;
-        if (bottom < physState.floorY) {
-          physState.mesh.position.y = physState.floorY - physState.minLocalY;
-          physState.vel.y = Math.abs(physState.vel.y) * 0.32;
-          physState.vel.x *= 0.72;
-          physState.vel.z *= 0.72;
-          physState.angVel.multiplyScalar(0.65);
-          if (physState.vel.length() < 0.08) physState = null;
+      controls.update();
+
+      // Gentle room-bounds clamp so interactive orbiting never clips outside walls
+      if (!state.walking && state.scene) {
+        const bMin = state.variant?.bounds_min || state.scene.bounds_min;
+        const bMax = state.variant?.bounds_max || state.scene.bounds_max;
+        if (bMin && bMax && (bMax[0] - bMin[0] > 1.2)) {
+          camera.position.x = THREE.MathUtils.clamp(camera.position.x, bMin[0] + 0.18, bMax[0] - 0.18);
+          camera.position.y = THREE.MathUtils.clamp(camera.position.y, bMin[1] + 0.22, bMax[1] - 0.14);
+          camera.position.z = THREE.MathUtils.clamp(camera.position.z, bMin[2] + 0.18, bMax[2] - 0.18);
         }
       }
 
-      controls.update();
       composer.render();
     }
 
     async function boot() {
+      initWebGL();
+      bindEvents();
+
       const resp = await fetch('assets/scenes.json');
-      manifest = await resp.json();
-      const holder = document.getElementById('sceneButtons');
-      for (const s of manifest.scenes) {
+      if (!resp.ok) throw new Error('Manifest load failed');
+      state.manifest = await resp.json();
+
+      const strip = byId('chapterStrip');
+      for (const s of state.manifest.scenes) {
         const btn = document.createElement('button');
-        btn.textContent = s.label;
-        btn.dataset.slug = s.slug;
+        btn.type = 'button';
+        btn.className = 'chapter-btn';
+        btn.dataset.scene = s.slug;
+        btn.style.setProperty('--ch-accent', s.accent);
+        btn.innerHTML =
+          `<div class="chapter-top"><span class="chapter-num">${s.index}</span><span class="chapter-name">${s.short_label}</span></div>` +
+          `<div class="chapter-sub">${s.meta_tag}</div>`;
         btn.addEventListener('click', () => loadScene(s));
-        holder.appendChild(btn);
+        strip.appendChild(btn);
       }
-      await loadScene(manifest.scenes[0]);
-      animate();
+
+      const resolveVariant = (sceneMeta, slugOrAlias) => {
+        if (!slugOrAlias) return null;
+        const q = slugOrAlias.toLowerCase();
+        return sceneMeta.variants.find((v) =>
+          v.slug === q || v.label.toLowerCase() === q || v.slug.endsWith('_' + q)
+        ) || null;
+      };
+
+      const parsed = parseHash();
+      const initScene = (parsed && state.manifest.scenes.find((s) => s.slug === parsed.sceneSlug)) || state.manifest.scenes[0];
+      const initMode = parsed?.second === 'compare' ? 'compare' : '3d';
+      const resolvedVar = (parsed?.second && parsed.second !== 'compare') ? resolveVariant(initScene, parsed.second) : null;
+      const initVar = resolvedVar || initScene.variants.find((v) => v.slug === initScene.default_variant) || initScene.variants[0];
+      byId('poster').src = initVar.poster;
+
+      await loadScene(initScene, initVar.slug, initMode);
+      if (state.webglReady) animate();
     }
-    boot().catch(err => {
-      document.getElementById('loadingText').textContent = 'Failed to load demo: ' + err.message;
+
+    boot().catch((err) => {
       console.error(err);
+      showToast('Failed to load exhibition assets', 5000);
     });
   </script>
 </body>
