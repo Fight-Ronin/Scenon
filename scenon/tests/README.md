@@ -1,27 +1,26 @@
-# Room pipeline tests
+# Scenon tests
 
-From the repository root, create a CPython 3.13 environment and run the suite. On the project Mac, Blender 5.3 supplies a compatible interpreter.
-
-```sh
-base_python=python3.13
-if ! command -v "$base_python" >/dev/null; then
-    base_python=/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13
-fi
-venv_dir="${TMPDIR:-$HOME/.cache}/scenon-repair-venv"
-"$base_python" -m venv "$venv_dir"
-"$venv_dir/bin/python" -m pip install -r scenon/requirements-repair.txt
-PYTHON="$venv_dir/bin/python" bash scenon/checks/smoke_baseline.sh
-```
-
-The repair requirements include the mesh extraction and simplification dependencies used by `freeze`.
-
-The smoke runner discovers every test under `scenon/tests`. It uses `PYTHON`, the active virtual environment, or the setup path above. The Godot integration test reads the local 41069021 capture and its frozen route, exports into a temporary directory, and checks headless import, collision, walking, relocation and re-export. It uses `GODOT` if set, then the bundled executable in `outputs/tools/`, then `godot` on the path. If Godot or the capture is unavailable, unittest reports the skip reason. An invalid explicit `GODOT` path fails the test.
-
-To exercise the transfer matcher alone, or to run the separate 15-case benchmark with the local Blender, Godot and two capture fixtures, use
+Use a checkout with Python 3.11 or newer. CI runs Python 3.12 and 3.13.
 
 ```sh
-"$venv_dir/bin/python" -m unittest scenon.tests.test_scene_transfer
-"$venv_dir/bin/python" -m scenon.checks.check_scene_transfer
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[all,dev]"
+python -B -m pytest -q
 ```
 
-The benchmark creates stable, decimated, renamed, split and merged revisions in a temporary project. It checks the applied materials and translations against Blender face membership for each of the three selected parts.
+The default suite includes both pytest functions and unittest cases in `scenon/tests`, plus utility tests in `tools`. The wheel excludes these files.
+
+## Focused checks
+
+- [Architecture boundaries](test_architecture_boundaries.py) check internal imports and layer dependencies using the AST and symbol tables without executing module code.
+- [Repository hygiene](test_repo_hygiene.py) checks source layout, filenames, package and asset coverage, module sizes, imports and local README links.
+
+```sh
+python -B -m pytest -q scenon/tests/test_architecture_boundaries.py scenon/tests/test_repo_hygiene.py
+python -B -m pytest -q scenon/tests/test_scene.py scenon/tests/test_creation*.py
+python -B -m pytest -q scenon/tests/test_world*.py scenon/tests/test_intent*.py
+python -B -m pytest -q scenon/tests/test_cli.py scenon/tests/test_video*.py scenon/tests/test_style*.py
+```
+
+Pass `-rs` for skip reasons. Some integration tests need Blender, Godot, local captures or cached model weights. Set `GODOT` or use the bundled executable in `outputs/tools/` or `godot` on PATH.

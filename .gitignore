@@ -2,12 +2,14 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
+.venv/
 *.egg-info/
 build/
 dist/
 
 outputs/
-experimental/
+/experimental/*
+!/experimental/static_world/
 .env
 
 # Ephemeral agent last-message capture files

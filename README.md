@@ -1,110 +1,67 @@
 # Scenon
 
-**Turn real-world RGB-D captures or pure phone RGB videos into playable, physically interactive, non-destructively editable Godot 4 scenes.**
+Scenon 8.7 turns a video or a set of overlapping photos into a playable, editable Godot world. Given a written brief, [`scenon create`](scenon/README.md#scenon-create) autonomously builds indoor and outdoor scenes in six styles (`lowpoly`, `voxel`, `ink`, `toon`, `genshin`, `endfield`). Delivery requires a fresh extraction of the game to pass Godot checks for walking, editing, saving and reopening.
 
-[![Scenon CI](https://github.com/Fight-Ronin/Scenon/actions/workflows/ci.yml/badge.svg)](https://github.com/Fight-Ronin/Scenon/actions/workflows/ci.yml)
-[![Live 3D Web Demo](https://img.shields.io/badge/Live_3D_Demo-WebGL2_PBR-38bdf8?logo=webgl)](https://fight-ronin.github.io/Scenon/)
+Use [`scenon restyle`](scenon/README.md#scenon-restyle) to replay a checkpoint deterministically. The four Creation styles (`ink`, `toon`, `genshin`, `endfield`) support `day`, `golden` and `night` lighting. The textured styles (`genshin` and `endfield`) also support calibrated source projection and require Godot 4.7+ (headless for baking and verification; Forward+ display for playback and rendered previews).
 
-> **Try it in your browser (zero install):** Open the [Live WebGL2 PBR Demo](https://fight-ronin.github.io/Scenon/) (or run `python3 -m http.server -d docs/demo 8765` locally) to explore Replica `room0` (2048² HD PBR) & ARKit `41069021`, inspect baked **Voxel AO / Roughness / Normal** maps live, switch **1–4 real-time art styles**, and **toss / re-finish** editable furniture parts.
+## Live Interactive Exhibition
 
-Traditional 3D scan-to-engine workflows break the moment you clean up geometry: re-exporting a room after decimation, part renaming, splitting, or AI assetization silently wipes out authored materials, scripts, `Area3D` gameplay triggers, and physics setups. **Scenon** couples a **100% scene-agnostic metric core** with calibrated multi-view texture & PBR baking, `RemoteTransform3D`-driven `RigidBody3D` physics props, and **source-backed cross-topology edit transfer** so your authored Godot scene survives every geometry revision cleanly.
+[![Scenon Exhibition](docs/demo/assets/og-preview.jpg)](https://fight-ronin.github.io/Scenon/)
 
----
+Explore four editable worlds live in WebGL2 — **Citrus Attic** (`Toon` / `Ink`), **Poolside Lounge** (`Voxel` / `Low Poly`), **Hearth Lounge** (`Genshin` / `Night` / `Endfield` / `Voxel` / `Low Poly`), and **Checkered Kitchen** (`Toon` / `Ink`). Click any editable prop to drag on the floor or rotate 45° in place, walk verified corridors, and slide the calibrated compare curtain.
 
-## Visual Showcase (Real Godot 4.7.2 Metal 4.0 Forward+ Renders)
+- Live demo: https://fight-ronin.github.io/Scenon/ (deep links: `#poolside/voxel`, `#hearth/night`, `#hearth/compare`)
+- Local preview: `python3 -m http.server 8787 --bind 127.0.0.1 --directory docs/demo`
+- Asset provenance: [docs/demo/ATTRIBUTION.md](docs/demo/ATTRIBUTION.md)
 
-### Live Walkthrough & Real-Time `1–4` Style Switching (Closed Envelope + 2048² HD PBR)
-Real-time Metal 4.0 playback on a 29k-triangle Scenon room (`--complete-holes --envelope-planes --textured --pbr-maps --exposure-align --inpaint-unbaked`):
+## Start with a video
 
-![Scenon Live Walkthrough and 4 Styles Teaser](docs/showcase/scenon_teaser.webp)
-
-### Live Multi-Style Rendering on a 29k-Tri Playable Room (2048² HD Atlas + Baked PBR)
-Press **`1`–`4`** live during route playback, free camera, or first-person Walk without altering authored materials, colliders, or gameplay triggers:
-
-![Scenon 4 Live Styles on Replica room0](docs/showcase/replica_4styles_grid.jpg)
-
-### Raw Vertex-Color Scan vs. Texture Bake 2.0 + Baked PBR Maps (`--pbr-maps`)
-Calibrated multi-view exposure-aligned photography + voxel-cone geometric Ambient Occlusion, micro-detail dielectric Roughness, and chart-masked tangent-space Normal maps (`1.20 s` CPU bake at 2048²):
-
-![Raw Vertex Color vs Texture Bake 2.0 and Baked PBR Maps](docs/showcase/replica_vertex_vs_pbr.jpg)
-
-### Walk-Mode Dynamic `RigidBody3D` Physics Props (`G` Grab/Drop · `T` Toss)
-Every solid non-shell part can be marked `"physics_mode": "dynamic"` in `selection.json` or promoted on-the-fly in Walk mode. Sibling `RigidBody3D` bodies drive `MeshInstance3D` via `RemoteTransform3D` so SceneTree paths, authored `material_override` finishes, and attached `Area3D` triggers stay intact and move with the prop:
-
-![Scenon Dynamic RigidBody3D Grab and Toss in ARKit 41069021](docs/showcase/arkit_dynamic_physics.jpg)
-
----
-
-## Key Capabilities
-
-- **Multi-Modal Metric Ingest** — Supports **ARKitScenes**, **TUM RGB-D**, **Polycam Raw / Nerfstudio `transforms.json`**, and **pure-RGB phone video / photo folders** (`ingest-video` via OpenCV + CPU `pycolmap` SfM + cached CPU Depth Anything V2 Small ONNX aligned to sparse SfM tracks — zero `ffmpeg` or GPU required).
-- **Texture Bake 2.0 + Baked PBR Maps (`--pbr-maps`)** — Two-tier visibility-gated multi-view baking with exposure alignment (`--exposure-align`), harmonic chart inpainting (`--inpaint-unbaked`), optional `xatlas` UV packing (`--uv-packer`), 50° crease-aware smooth normals, plus fast CPU-baked **ORM (Voxel-Cone AO / Roughness / Metallic)** + **Tangent-Space Normal** maps and glTF `TANGENT` attributes.
-- **Interactive Godot 4 Scene & Physics** — Walkable collision shells, `RemoteTransform3D`-driven dynamic `RigidBody3D` props (`G` grab/drop, `T` toss/push, `E` move aside, `P` walk, `1–4` live styles, `C` confirm split), plus a **Godot EditorPlugin** and **Blender 4.x / 5.3 companion add-on** for round-trip authoring.
-- **Closed-Loop Assetization & RGB-D Verifier 2.0 (`assetize` / `build`)** — Audits and plans scenes (`audit`, `plan`), upgrades rough scanned parts using parametric recipes, local asset libraries, custom scripts, or cloud Image-to-3D providers (`fal`, `tripo`, `meshy`), verifies every candidate against calibrated RGB-D depth, silhouette IoU, and observed free space with diagnostic feedback loops and HD UV re-baking (`rebake-parts`), and renders pixel-aligned before/after QA sheets (`render-qa`).
-- **Source-Backed Cross-Topology Edit Transfer (`transfer` / `revise`)** — Replays authored material overrides, transforms, and gameplay nodes across decimation, renaming, splitting (with explicit confirmation), and blocks unsafe shell merges with zero spill.
-
----
-
-## Quickstart
+Install Godot 4.7+ to use all six styles and sign in to the Codex CLI. Create sends selected images and your brief to Codex. Choose a new output directory.
 
 ```sh
-# 1. Install Scenon (core + reconstruction + pure-RGB video extras)
-pip install -e ".[all]"
-
-# 2. Check Python dependencies, cached depth model, Godot, and Blender
-python -m scenon doctor
+python -m pip install -e ".[all]"
+scenon doctor
+scenon create ./walk.mp4 ./studio --intent "Make a low poly studio. Keep the desk fixed and leave a path to the door."
 ```
 
-### From a Pure-RGB Phone Video (No LiDAR or GPU Required)
+Open `studio/Review.html` to inspect the checks. Unzip `studio/Game.zip` and import `Game/project.godot` in Godot to play or edit the world.
+
+## Start with a saved design
+
+Install the World dependencies and Godot 4. Use an existing design file and a new output directory. Saved designs run locally. Starting from a photo sends the reference image to Codex.
+
 ```sh
-work=$(mktemp -d)
-python -m scenon ingest-video /path/to/scene.mp4 "$work/capture" --max-frames 48 --scene-height-m 2.6 --level-from-depth
-python -m scenon freeze "$work/capture" "$work/frozen" --complete-holes --complete-planes --smooth 4
-python -m scenon export "$work/frozen" "$work/capture" "$work/scene" \
-    --textured --pbr-maps --exposure-align --inpaint-unbaked --texture-size 2048
-python -m scenon open "$work/scene"
+python -m pip install -e ".[world]"
+scenon doctor
+scenon world ./design.json ./room
 ```
 
-### From an RGB-D Capture (ARKitScenes / TUM / Polycam / `transforms.json`)
-```sh
-python -m scenon freeze "$raw" "$work/frozen" --complete-holes --complete-planes --smooth 4
-python -m scenon pick "$work/frozen" "$raw" "$work/selection.json"
-python -m scenon export "$work/frozen" "$raw" "$work/scene" \
-    --selection "$work/selection.json" --repair --textured --pbr-maps --exposure-align --inpaint-unbaked
-python -m scenon open "$work/scene"
-```
+Open `room/Godot/project.godot` to play the result. For Blender, see the [editing guide](scenon/README.md#blender-first-rooms) and [add-on](tools/scenon_blender/README.md).
 
-> Legacy `*-room` subcommands (e.g. `export-room`, `pick-room`, `open-room`, `assetize-room`) and `--room-height-m` remain supported as backward-compatible aliases.
+## Workflows
 
-See the complete CLI guide in [scenon/README.md](scenon/README.md) and Godot controls / embedding instructions in [scenon/templates/godot_scene/README.md](scenon/templates/godot_scene/README.md).
-
----
-
-## Verified Cross-Modal Benchmarks
-
-Measured end-to-end on real captures with cold Godot 4.7.2 imports and Blender 5.3.0 topology edits (full reproducible report in [docs/baselines/scenon_cross_modal_benchmark.md](docs/baselines/scenon_cross_modal_benchmark.md)):
-
-| Benchmark | Measured Result |
+| Command | When to use it |
 | --- | --- |
-| **Cross-Topology Edit Transfer** (Same / Decimate / Rename / Split / Merge) | **15/15** Source-Backed passes (0 shell spill) vs. **6/15** Exact-ID |
-| **Pure-RGB Video Ingest** (`stereo` vs. `mono-SfM` Depth Anything V2 CPU) | Depth coverage **24.6% → 99.4%** (`5.59 cm` sparse/dense agreement) |
-| **Replica `room0` 2048² HD PBR Bake** (24k faces, 80 views) | **97.54%** photo coverage (`117.6 px/m`), **1.20 s** AO/Roughness/Normal bake |
-| **Closed-Loop Assetization** (2-round RGB-D verifier self-repair) | Free-space violation **57.39% → 2.90%**, depth agreement **0.40 → 0.96**, cold Godot reopen **0 errors** |
-| **Godot 4.7.2 Cold Import Gate** (all 6 cross-modal rooms) | **6/6** cold imports, **0** engine/script/physics errors |
+| [`scenon create`](scenon/README.md#scenon-create) | Build and verify a world from video, overlapping photos or a calibrated capture plus intent. |
+| [`scenon restyle`](scenon/README.md#scenon-restyle) | Change style or lighting from a completed Create checkpoint without calling Codex. |
+| [`scenon deliver`](scenon/README.md#scenon-deliver) | Package one existing scene for standalone Godot editing and Studio review. |
+| [`scenon world`](scenon/README.md#generate-a-static-world-from-one-photograph) | Generate Low Poly and Voxel worlds from a photo, panorama or saved design. Edit them in [Studio](scenon/README.md#scenon-studio). |
+| [`scenon intent`](scenon/README.md#scenon-intent) | Resolve design permissions for a World design or object inventory. |
+| [`scenon ingest`](scenon/README.md#phone-video-or-photo-folder-input-ingest) | Register video frames or photos once for reuse across runs. |
+| [`python -m scenon.creation`](scenon/README.md#phone-video-or-photo-folder-input-ingest) | Query calibrated views, export observations or evaluate a scene against them. |
+| [`scenon doctor`](scenon/README.md#installation-and-diagnostics) | Check Python dependencies, the depth model, Godot and Blender. |
 
----
+Use the [shared scene interface](scenon/README.md#shared-scene-interface) in `scenon.core.scene` to read either native format and [`scenon.core.layout`](scenon/README.md#static-layout-checks-and-repair) to check placements.
 
-## Repository Layout
+## Development
 
-| Path | Contents |
-| --- | --- |
-| [scenon/core](scenon/core/) | 100% scene-agnostic reconstruction, UV/PBR baking, `scene_export`, `scene_upgrade` verifier & `scene_transfer` matching |
-| [scenon/adapters](scenon/adapters/) | ARKitScenes, TUM RGB-D, Polycam / `transforms.json`, and pure-RGB video ingest |
-| [scenon/frontends](scenon/frontends/) | Multi-view auto-selection, `scene_audit` / `scene_plan` / `build_scene`, candidate providers (local/HTTP/Fal/Tripo/Meshy), closed-loop `assetize`, and `render-qa` |
-| [scenon/templates/godot_scene](scenon/templates/godot_scene/) | In-package Godot 4 scene template, dynamic `RigidBody3D` collision, Walk review, 4-style shaders & EditorPlugin |
-| [examples/blender_addon](examples/blender_addon/) | Single-file Blender 4.x / 5.3 round-trip bridge add-on |
-| [scenon/checks](scenon/checks/) | Smoke runner, cross-modal benchmark suite, and Blender/Godot transfer verifier |
-| [scenon/tests](scenon/tests/README.md) | Unit, adapter, PBR, dynamic physics, revision, and GPU style regression tests |
-| [docs](docs/README.md) | Architecture plans, cross-modal benchmark report, and showcase gallery |
+From the repository root, install the optional dependencies and run the default suite. [CI](.github/workflows/ci.yml) also checks the installed wheel and runs headless integration tests with Godot 4.7.2.
 
-Local captures and frozen outputs live under `outputs/scenon/`; local engine builds live under `outputs/tools/` (both gitignored).
+```sh
+python -m pip install -e ".[all,dev]"
+python -B -m pytest -q
+```
+
+[Source map](scenon/README.md#source-layout) · [Test guide](scenon/tests/README.md) · [Documentation](docs/README.md) · [Local tools](tools/README.md)
+
+Keep generated projects and local captures in `outputs/`. The default suite collects tests from `scenon/tests/` and `tools/`. Run individual research studies explicitly in fresh output directories.

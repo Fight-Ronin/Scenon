@@ -1,240 +1,297 @@
 # Scenon scene pipeline
 
-Scenon reconstructs a 3D scene from registered RGB-D observations or pure-RGB phone video, exports selected geometry to a Godot 4 project, and matches authored part edits across topology revisions.
+Scenon 8.7 builds playable, editable Godot worlds from indoor and outdoor captures. Use [`scenon create`](#scenon-create) for video or overlapping photos and a brief, [`scenon restyle`](#scenon-restyle) for a completed checkpoint, or [`scenon deliver`](#scenon-deliver) for a finished scene. Start with [`scenon world`](#generate-a-static-world-from-one-photograph) for a single photo, panorama or saved design.
 
-> **CLI naming note:** Canonical subcommands use concise verbs (`pick`, `export`, `open`, `transfer`, `revise`, `upgrade`, `assetize`, `audit`, `plan`, `build`, `check`). All legacy `*-room` command names and `--room-height-m` remain supported as aliases.
+## Installation and diagnostics
 
-From the repository root, install the core, repair and video dependencies in your active Python environment and check which tools are available.
-
-```sh
-pip install -e ".[all]"
-python -m scenon doctor
-```
-
-Use `python -m scenon doctor --json` for machine-readable paths, versions and status. By default the exit code reflects the five core Python dependencies. Add `--strict` to also require the repair and video dependencies, the Depth Anything V2 Small ONNX model, Godot and Blender. Node is informational. To check a model outside the default cache, set `SCENON_MONO_MODEL` to its path and pass that path to `ingest-video --mono-model` when ingesting.
-
-## Run a scene
-
-Run these commands from the repository root with the project Python environment active. For ARKitScenes, the `raw` directory must contain `lowres_wide.traj` and the original `lowres_wide.zip`, `lowres_wide_intrinsics.zip`, `lowres_depth.zip`, and `confidence.zip` archives. For a new freeze, install the reconstruction dependencies as well. [Environment setup](tests/README.md)
+Use Python 3.11 or newer. Install both authoring and video dependencies from the repository root.
 
 ```sh
-raw=outputs/scenon/route-trial/41069021/raw
-work=$(mktemp -d)
-marks="$work/selection.json"
-python -m scenon freeze "$raw" "$work/frozen"
-python -m scenon score "$raw" "$work/frozen"
-python -m scenon pick "$work/frozen" "$raw" "$marks" --capture-id 41069021
-python -m scenon export "$work/frozen" "$raw" "$work/scene" \
-    --selection "$marks" --repair --textured --pbr-maps --overlay "$work/fit.jpg"
-python -m scenon open "$work/scene"
+python -m pip install -e ".[all]"
+scenon doctor
 ```
 
-`pick` (alias `pick-room`) opens the local editor and prints its URL. Browse fit frames, inspect depth gaps in pink, and use the high-risk frame labels to find views near risky review intervals. Add a part, click its outline, and draw any exclusions. Parts claim triangles in list order. For a planar patch, drag a box over the same surface in each contributing frame. **Preview** shows the fitted geometry over the source pixels. **Save selection.json** validates the marks and displays the export command. Press Ctrl-C in the terminal to end the session. Reopening the same selection file restores it for editing.
+Use `scenon doctor --json` for machine-readable paths, versions and status. By default the exit code reflects the five core Python dependencies. Add `--strict` to require the World and video dependencies, cached depth model, Godot and Blender. For a custom model, set `SCENON_MONO_MODEL` for diagnostics and pass its path to `ingest --mono-model`.
 
-For ARKitScenes, the capture ID defaults to the raw directory name. Pass `--capture-id` when the directory has a generic name such as `raw`. Use `--no-browser` to open the printed URL yourself. The default listener uses `127.0.0.1` and an automatically assigned port, configurable with `--host` and `--port`.
+## scenon create
 
-For a one-click selection, use `auto-select` with a fit-frame timestamp and a pixel on the part. It combines observations from multiple views into a 3D selection. Supply `--output-dir` for an RGBA cutout and preview. A box prompt uses `--box X0 Y0 X1 Y1` in place of `--point X Y`.
+Give Create a video, a folder of overlapping photos or a [calibrated capture](#phone-video-or-photo-folder-input-ingest). Describe what should stay fixed and where the player should walk. Sign in to the Codex CLI first. Visual authoring sends selected images and your brief to Codex. Provide Godot on `PATH`, in `GODOT` or via `--godot PATH`. Use Godot 4.7+ for all six styles.
 
 ```sh
-python -m scenon auto-select "$work/frozen" "$raw" "$marks" --append \
-    --name Chair --stamp "$fit_stamp" --point "$x" "$y" --output-dir "$work/cutouts"
+scenon create ./walk.mp4 ./studio --intent "Keep the desk fixed and leave a path to the door." --style toon
 ```
 
-`freeze` records fit-only geometry, held-out route predictions and input hashes in a fresh directory. `score` verifies the hashes and writes `score.json`, `truth.npz` and the visual comparison `route-check.jpg`. Re-exporting to the same room updates its generated geometry and preserves authored scenes and materials. [Scene controls and embedding](templates/godot_scene/README.md)
+Set `--style` to `lowpoly`, `voxel`, `ink`, `toon`, `genshin` or `endfield`. Omit it to infer the style from the brief (textured `genshin` requires explicit `--style genshin`, as prose hints map to `toon`). Create registers the capture, matches the brief to observed objects and uses ceiling detection to distinguish interiors from open-air scenes. For grouped Creation scenes, it can author objects in parallel batches and uses deterministic floor seating to move connected parts together.
 
-To fill small depth gaps and apply six Taubin smoothing iterations, run `python -m scenon freeze "$raw" "$work/frozen-completed" --complete-holes --smooth 6`. Both options also work independently with ARKitScenes, TUM or Polycam. Either option activates missing-face color recovery. The optional `completion` entry in `freeze.json` counts synthesized triangles before simplification and recovered or fallback colors on the final mesh.
+Create fits matching assets from each style’s native library. `genshin` harmonizes the colors of its [12 hand-painted GLBs](creation/hero_library/) in OKLab. Legacy `industrial_override` replays also use OKLab harmonization. Native `endfield` uses its [12 industrial PBR GLBs](creation/endfield_hero_library/) directly. Supply a local directory or index with `--hero-library`.
 
-Add `--complete-planes` to `freeze` to extend dominant planes into unobserved gaps while preserving measured free space.
+Hero generation is off by default (`--hero-provider none`). To opt in, choose a provider and authorize crops with `--cloud-uids DiningChair FloorLamp` (alias `--hero-cloud-uids`), `--cloud-focal N`, or both. Focal selection picks up to N of the largest visible props with a usable crop and no local fit. Remote providers receive images cropped from your capture, which may include nearby people or objects. Only authorize images you are comfortable sharing.
 
-To bake calibrated multi-view RGB observations into an embedded PNG texture atlas instead of per-triangle vertex colors, add `--textured` (and optionally `--texture-size 2048`) to `export` across ARKitScenes, TUM or Polycam. Textured exports preserve `scene_transfer`, authored material overrides, collision shapes and all four preview styles.
+| Provider | Configuration |
+|---|---|
+| `tripo` | Set `TRIPO_API_KEY` for the Tripo v3 API. The default model is `v3.5-20261108`. |
+| `meshy` | Set `MESHY_API_KEY` for Meshy image-to-3D. The default model is `meshy-7.5`. |
+| `http` | Set `--hero-provider-url URL` or `SCENON_HERO_HTTP_URL` |
+| `command` | Set `--hero-provider-cmd CMD` or `SCENON_HERO_COMMAND`. The command runs locally without a shell and can use `{input_png}`, `{output_glb}`, `{brief}` and `{seed}`. |
 
-Use `export` with `--textured --pbr-maps --exposure-align --inpaint-unbaked` to balance exposure across views, fill unobserved texels within each UV chart, and embed fast CPU-baked PBR surface maps (voxel-cone geometric Ambient Occlusion, dielectric Roughness, chart-masked tangent-space Normals, and glTF `TANGENT` attributes). Passing `--pbr-maps` automatically enables `--textured`.
+Use `scenon create --hero-model-version VERSION` to override the cloud model or label a local generator version. New requests distinguish provider configuration, model version and sanitizer version. The separate `--model` option controls Codex visual authoring.
 
-To spawn a selected part as a dynamic `RigidBody3D` prop on scene load (driven via `RemoteTransform3D` so its SceneTree path, authored `material_override`, and attached `Area3D` triggers stay intact), set `"physics_mode": "dynamic"` on that part entry in `selection.json`. In Walk mode (**P**), aim at any solid non-shell part and press **E** to slide it aside, **G** to grab/drop it as a dynamic rigid body, or **T** to toss/push it across the scene; leaving Walk restores promoted parts and their original static colliders.
+[`hero_sanitize.py`](creation/hero_sanitize.py) rebuilds generated meshes with embedded textures and validates the result with the hero decoder. After fit and scene checks pass, Create caches crops, concept sheets, sanitized GLBs and request records under `WORK_DIR/hero_cache`. Use `--hero-cache DIR` to choose a different private directory. Keep it outside the published destination and retain it for offline replay.
 
-In a freshly exported scene preview, press **1** for Clean PBR, **2** for Cel / Toon, **3** for Painterly / Kuwahara or **4** for Retro PS1 / Lo-Fi. Switching styles works during route playback, free camera and Walk, including on parts with authored material overrides.
+Both textured styles require strict engineering acceptance before [delivery](#scenon-deliver), including zero hard failures, a reachable route and a valid edit probe. If acceptance fails, `--allow-failed-preview` can keep a diagnostic draft in the work directory without publishing to the requested destination.
 
-`python -m scenon open SCENE_DIR [--godot PATH] [--editor] [--import-only]` runs Godot's `--headless --import` before opening the preview. This builds the import cache for new `.glb` files and avoids the “No loader found” error on first launch after export or revision. Use `--editor` to author the scene in Godot or `--import-only` to prepare the cache and exit. The command checks `--godot`, the `GODOT` environment variable, the checkout's `outputs/tools/Godot.app/Contents/MacOS/Godot`, then `godot` on `PATH`.
+Use a new destination. By default, Create runs up to two refinement rounds. The example keeps checkpoints and `create_report.json` in `./.studio.scenon_work/`. Add `--resume` to retry the same input and brief after an interruption or `--skip-deliver` to stop before Godot verification.
 
-To transfer an edit, supply the original and revised GLB paths and a JSON object keyed by selected part name. The resulting manifest records the recipient node indices, matching evidence, and any required confirmation.
+## scenon restyle
+
+Replay a completed Create work directory deterministically into a new destination outside it. Restyle runs locally without calling Codex and repeats Godot verification.
 
 ```sh
-python -m scenon transfer "$v2_glb" "$marks" "$raw" \
-    --v1-glb "$v1_glb" --edits "$edits_json" --output "$work/manifest.json"
+scenon restyle ./.studio.scenon_work ./evening --style endfield --mood golden --project-artwork
 ```
 
-## TUM RGB-D input
+- **Creation** · Switch among `ink`, `toon`, `genshin` and `endfield` while preserving accepted geometry, locks and routes. Set the initial lighting with `--mood day|golden|night` and press **M** in play to cycle moods.
+- **Hero replay** · Local assets must match bundled IDs and SHA-256 digests. Custom library entries cannot be replayed directly. Restyle checks the pinned SHA-256 digests of each generated asset's request, crop, concept sheet and GLB in `WORK_DIR/hero_cache`. Missing or changed bytes stop replay without contacting a provider. If Create used an external cache, pass the same directory with `scenon restyle WORK_DIR DEST --style endfield --hero-cache DIR`.
+- **Textured Creation** · With a mood selected, `genshin` and `endfield` use a reflection probe during Forward+ playback in rooms with valid interior bounds. Open-air scenes omit it. Use `--project-artwork` (abbreviated `--project`) to project calibrated source imagery onto eligible artwork and rugs. Keep the original capture available.
+- **World** · Native World checkpoints can switch between `lowpoly` and `voxel`. These rebuild the meshes and do not support moods or projection.
 
-`freeze`, `score`, `pick`, `export`, `transfer`, `revise`, `upgrade`, `brief-part`, `assetize`, `audit`, `render-qa` and `build` accept `--format auto|arkit|tum|polycam` and default to automatic detection. For TUM, pass the extracted sequence directory, its `.tgz` or `.tar.gz` archive, or a directory containing one TUM archive. The three indices `rgb.txt`, `depth.txt` and `groundtruth.txt` belong together at the sequence root. An archive can place them inside one enclosing directory. The default TUM capture ID is the sequence directory name, or the archive basename for a flat archive. Archive reads use temporary disk space for the unpacked sequence.
+## scenon deliver
+
+Package one native scene in a new directory. Choose `lowpoly` or `voxel` for a World build or matching style directory. For a grouped Creation export, match its authored style (`ink`, `toon`, `genshin` or `endfield`). Textured `genshin` and `endfield` projects require Godot 4.7+ (headless for baking and verification; Forward+ display for playback and `--render` previews). Rebuild a previous delivery from its `Source/` directory with the same style.
 
 ```sh
-raw=outputs/scenon/freiburg1-room/source/room.tgz
-work=$(mktemp -d)
-python -m scenon freeze "$raw" "$work/frozen" --format tum
-python -m scenon score "$raw" "$work/frozen" --format tum
-python -m scenon pick "$work/frozen" "$raw" "$work/selection.json"
-python -m scenon export "$work/frozen" "$raw" "$work/scene" --selection "$work/selection.json"
+scenon deliver ./room ./playable --style lowpoly
+scenon deliver ./playable/Source ./rebuilt --style lowpoly --render
 ```
 
-Each RGB exposure uses the nearest depth image and ground-truth pose within 20 ms. Depth PNGs store unsigned 16-bit values at 5,000 units per metre, with zero for missing measurements. Sequence and archive names identify Freiburg 1, 2 and 3 calibration. Other names use the ROS pinhole default scaled to the image size. [TUM RGB camera calibration](https://cvg.cit.tum.de/_media/teaching/ss2023/mvg2023/material/chapter04_camera_calibration.pdf#page=13)
+Delivery publishes only after Godot verifies the configured routes, a trial edit, undo, redo and save/reopen on a fresh extraction of `Game.zip`. These checks run headlessly. Add `--render` for camera previews on a Forward+ display. Open `Review.html` for offline Studio review or `verified.json` for the results. To play or edit, unzip the archive and import `Game/project.godot`. See [delivery settings](../docs/scene_understanding/creation80/DELIVERY.md) to override routes, locks or the trial edit with `--settings`.
 
-To override calibration, place `intrinsics.json` beside the indices. It accepts a 3×3 `k` or `fx`, `fy`, `cx`, `cy` in pixels, optional image `width` and `height`, OpenCV `dist` coefficients, `depth_scale` in metres per unit, and a rigid 4×4 `capture_to_gltf` matrix. RGB and depth share a square-pixel output grid. Rectification uses bilinear sampling for RGB and nearest-neighbor sampling for depth. By default capture coordinates `(x, y, z)` become glTF `(x, z, -y)`. Exporting without a selection produces a room shell.
+## scenon intent
 
-## Polycam Raw and `transforms.json` input
-
-Pass the capture directory or a ZIP containing one capture at the archive root or inside one enclosing folder. For a Polycam Raw export, frames are paired by filename stem. For example, one exposure can contain these files.
-
-```text
-keyframes/images/0001.jpg
-keyframes/depth/0001.png
-keyframes/confidence/0001.png
-keyframes/cameras/0001.json
-```
-
-RGB can be JPEG or PNG. A matching image in `corrected_images/` takes precedence, with its `corrected_cameras/` calibration when present. The camera JSON supplies `fx`, `fy`, `cx`, `cy`, `width`, `height`, `timestamp` and the three camera-to-world rows `t_00` through `t_23`. Depth PNGs store unsigned 16-bit millimetres, with zero for missing depth. If a frame has a confidence PNG, reconstruction and picking use only level 2. Transfer and revision use all positive measured depths.
-
-A generic capture has a root `transforms.json` and registered images at the paths it specifies. The following one-frame excerpt shows the fields. Freeze needs at least five registered frames, and scoring needs three measured review frames in one one-second bin.
-
-```json
-{
-  "fl_x": 600, "fl_y": 610, "cx": 320, "cy": 240, "w": 640, "h": 480,
-  "depth_scale": 0.001, "coordinate_convention": "opengl",
-  "frames": [{
-    "file_path": "images/0001.png", "depth_file_path": "depth/0001.png",
-    "timestamp": 0.0,
-    "transform_matrix": [[1,0,0,0], [0,1,0,0], [0,0,1,0], [0,0,0,1]]
-  }]
-}
-```
-
-Frames can override the top-level calibration, pose convention and depth scale. `depth_scale` gives metres per stored unit and defaults to `0.001`. Poses are metric camera-to-world matrices. The default `opengl` camera looks along −Z with +Y up. Set `opencv` for a camera looking along +Z with +Y down. Timestamps are in seconds. Missing times are interpolated between known frames and use 30 frames per second outside that range.
-
-Polycam Raw preserves the ARKit Y-up world in glTF. For `transforms.json`, the adapter maps the Nerfstudio Z-up world to glTF as `(x, z, -y)`. Supply metric, Z-up poses for a custom COLMAP export. [Nerfstudio coordinate conventions](https://docs.nerf.studio/quickstart/data_conventions.html#coordinate-conventions)
-
-All frames use the first registered camera's image dimensions, scaled proportionally to a maximum long edge of 640 pixels. Intrinsics follow the resize. Non-square pixels are rectified about the principal point. Depth and confidence use nearest-neighbor sampling throughout. Draw selections on the picker preview to use this calibrated pixel grid.
+Resolve a brief against a World design or a JSON inventory of labeled objects. Review the resulting permissions and any clarification questions before editing. Use `--rules` in place of `--text` for a structured proposal.
 
 ```sh
-raw=/path/to/iphone-capture.zip
-work=$(mktemp -d)
-python -m scenon freeze "$raw" "$work/frozen" --format polycam
-python -m scenon score "$raw" "$work/frozen"
-python -m scenon pick "$work/frozen" "$raw" "$work/selection.json"
-python -m scenon export "$work/frozen" "$raw" "$work/scene" --selection "$work/selection.json"
-
-# The same workflow accepts a directory containing transforms.json and depth PNGs.
-python -m scenon freeze /path/to/transforms-capture "$work/transforms-frozen" --format auto
+scenon intent ./design.json --text "Keep the layout fixed" --output ./brief.json
 ```
 
-## Phone video or photo folder input (`ingest-video`)
+## Generate a static world from one photograph
 
-Without a LiDAR sensor (for example, using a standard Samsung, Pixel or DSLR video or photo folder), convert an RGB video (`.mp4`/`.mov`/`.mkv`) or directory of photos into a calibrated `transforms.json` + 16-bit depth capture using OpenCV and CPU `pycolmap` (no `ffmpeg` or GPU required):
+Install `pip install -e ".[world]"` and Blender for authoring or Godot 4 for playable projects (tested with Blender 5.3 and Godot 4.7.2). For new images, sign in to the Codex CLI and use a vision-capable model. A fresh visual task sends a resized scene image and any enabled reference image to Codex. The CLI uses a temporary working directory and the read-only sandbox. No external model is called when the input is a saved design, unless `--art-direction` is given an image.
 
 ```sh
-python -m scenon ingest-video /path/to/scene.mp4 "$work/capture" --max-frames 48 --scene-height-m 2.6 --level-from-depth
-python -m scenon freeze "$work/capture" "$work/frozen" --complete-holes --smooth 4
-python -m scenon pick "$work/frozen" "$work/capture" "$work/selection.json"
-python -m scenon export "$work/frozen" "$work/capture" "$work/scene" \
-    --selection "$work/selection.json" --textured --pbr-maps --texture-size 2048
-python -m scenon open "$work/scene"
+scenon world room.jpg ./first --render
+scenon world panorama.jpg ./directed --panorama --reference mood.png --render
+scenon world ./first/design.json ./repaint --reference mood.png --strength 0.8
+scenon world ./repaint/effective ./rebuilt
 ```
 
-`ingest-video` selects the sharpest frame per time bucket to drop motion blur, recovers distortion-free pinhole poses via `pycolmap`, levels camera-up to `+Z` (with optional `--level-from-depth` gravity refinement from dense surface normals), and scales to `--scene-height-m` (or an explicit `--scale-meters`). With `onnxruntime` and the cached Depth Anything V2 Small ONNX model (`--depth-backend auto|mono-sfm`, or `--mono-model PATH`), it aligns dense per-frame relative inverse depth to the SfM sparse 3D points with multi-view contradiction filtering; otherwise it falls back cleanly to CPU stereo (`--depth-backend stereo`) or accepts precomputed 16-bit millimetre maps via `--depth-dir`.
+Each destination must be new. Use `--panorama` only for an equirectangular 2:1 image. The compiler projects six overlapping directions. Other photos use a single view. Dimensions and hidden surfaces are estimates. On a fresh image, the second image guides broad silhouettes, detail density and mood, followed by deterministic palette and light transfer. On saved designs it affects only color and lighting. Strength controls the local transfer. Zero disables reference guidance. It does not reproduce arbitrary brushwork, shaders, textures or individual objects from the art example.
 
-## Upgrade scanned parts to low-poly
+Open `Godot/project.godot` and press F5. Use Tab to switch, Space to pause, F to explore, WASD and mouse to navigate, Esc to release the cursor. Edit named mesh instances in `LowPoly.scn` or `Voxel.scn`. To regenerate both styles, change the JSON source. Changes made directly to a single native Godot scene are separate and never imported into a new task.
 
-`upgrade` (alias `upgrade-room`) replaces rough selected `v1` scan parts with verified low-poly `v2` meshes, normalizes each upgraded part's pivot to its base center, and scores every candidate across calibrated multi-view RGB-D depth, silhouette IoU, free-space consistency, and `scene_transfer` acceptance. Pass `--candidate PART=PATH.glb` (repeatable) to evaluate externally generated meshes (e.g., from Blender `bpy` scripts or 3D generators) through the same verifier.
+### Blender-first rooms
+
+Use a new destination for each revision. A saved design runs offline. `--blender-first` also accepts a photo or panorama through the visual authoring path above. World, Studio and `doctor` look for Blender in `BLENDER`, then on `PATH`, then in the standard macOS app location. Use `--blender PATH` to override this for one World build. Godot is optional in this mode.
 
 ```sh
-python -m scenon upgrade "$v1_glb" "$marks" "$raw" "$v2_glb" \
-    --heal-floor --overlay "$work/upgrade.png" --report "$work/upgrade.json"
-python -m scenon revise "$work/scene" "$v2_glb" "$marks" "$raw"
+scenon world design.json base --blender-first
+scenon world base next --edit LowPoly-edit.blend --edit Voxel-edit.blend --fbx
+scenon world next playable --edit next/LowPoly/Room.blend --godot /path/to/godot
 ```
 
-### Upgrade & Publish in Godot
+- Open LowPoly/Room.blend or Voxel/Room.blend. Save a separate copy. Keep the project's effective/ and each baseline/ directory together. Retain your artist files for native modifiers and other Blender data. The compiler reads evaluated meshes. Only open trusted files.
+- Move or yaw a furniture Empty. Change part geometry, add child meshes, edit opaque Principled BSDF Base Color, or edit a fixed mesh in Edit Mode. Use a complete hierarchy to duplicate furniture. Keep the original root name and custom properties. Delete the entire hierarchy to remove an item. Root scale, tilt, unparented new furniture and deleting architecture are unsupported. Preserve at least one movable object. For fitted replacements the original envelope and collision remain authoritative.
+- Layout changes are shared between styles. One file suffices. Mesh and base paint changes affect only the submitted style. For dual edits use the same name for corresponding duplicates. Conflicting placements and stale project IDs fail before publishing. A new ID is assigned to each copy during compilation. Use the new project's Room.blend for the next round. changes.json lists affected IDs.
+- Unchanged objects reuse their procedural or original mesh sources. The compact design can regenerate the evaluated edits without the Blender work files. Camera, lighting, shadow, roughness and emission settings come from the design. Shader graphs, animation and physics simulation are outside this round trip.
+- `--fbx` implies Blender authoring and writes an additional FBX/ directory with runtime rooms, optional posed collision overrides and Blender reimport checks. See [editor probes](world/ports/README.md). These checks do not certify native Unity or Unreal behavior.
+- `--godot PATH` adds the playable project and its camera-route verification. The Blender-only build checks movable intersections and reopens both native files. It does not check gameplay physics or camera clearance.
 
-In the Godot **Scenon** bottom panel, choose the selection JSON, raw capture directory and Python executable that has Scenon installed. Click **Upgrade & Publish** to fit parametric geometry to the selected physical parts. Enter a **Part** name to limit the upgrade. **Heal floor** starts enabled and adds a two-triangle floor patch under each floor-standing winner.
+### World v1 contract
 
-For an asset-library or AI-generated model, choose an upright, embedded **Candidate GLB**. With **Part** empty, the panel tries the asset against every physical part in the selection. The upgrader keeps an already aligned placement eligible and tries four horizontal orientations with uniform scale. Calibrated depth, observed free space and the transfer decision determine which recipe wins. The importer preserves face-averaged vertex colors and uses the primitive material's base color when vertex colors are absent.
+- `design.json` stores the authored geometry, colors, lights, movable IDs and camera keys before local color transfer. `effective/` contains the four exact final inputs as room.json, rig.json, items.json and guide.json. Use that directory without a reference to reproduce the graded result offline. Reuse the ungraded design for another palette.
+- `LowPoly/` and `Voxel/` contain Room.glb, each local asset GLB and manifest.json keyed by instance ID. Coordinates are right handed, in estimated metres with Y up. The 4×4 transforms are row-major with translation in the last column. Materials, lighting and collision are preserved in the native Godot scenes.
+- `world.json` records schema, verified counts, tool usage, repairs and timings. `verified.json` covers moves, attached colliders, restoration and the 600-point camera route per style. These checks do not establish physical accuracy, complete object discovery or traversability outside the route. `style.json` records the palette and color map if enabled. `--render` adds Walk.mp4 and Preview.jpg and requires a display.
+- A new visual design can receive up to two targeted data corrections for structural or route errors. Use `--repairs 0` to disable. Model calls include the draft and diagnostics when correcting. Only a verified result is published. Failed visual attempts keep local staging files, including the image evidence and any response, in the reported private work folder. Delete these when no longer needed. Never submit sensitive photographs without authorization.
 
-The panel uses the installed v1 reference for each upgrade, stages the scored GLB in a temporary directory and publishes the winning recipes through `revise-room`. The notice lists the recipes and healed face count. If every pose of the supplied asset fails review, the panel displays the rejection and keeps the active revision.
+### Reference art on a locked scene
 
-To inspect all hypotheses and their total and extension free-space violation ratios before publication, run the CLI directly. Replace the part name with one from your selection.
+Use a verified design and a single concept image to direct both styles without reauthoring the room.
 
 ```sh
-part=DiningTabletop
-python -m scenon brief-part "$v1_glb" "$marks" "$raw" "$work/briefs" --parts "$part"
-python -m scenon upgrade-room "$v1_glb" "$marks" "$raw" "$work/v2.glb" \
-    --parts "$part" --candidate "$part=$candidate_glb" --heal-floor \
-    --diagnose "$work/diag" --report "$work/upgrade.json"
+scenon world first/design.json study --art-direction concept.jpg --render
+scenon world first/design.json softer --art-direction study/direction.json --strength 0.65
+scenon world study/effective exact-rebuild
 ```
 
-`brief-part` exports a structured 3D metric brief (`<part>_brief.json`, including surface-normal decomposition, facing frame, floor height and parametric baseline scores) and a multi-view contact sheet (`<part>_views.png`) for agentic or external modeling. Passing `--diagnose DIR` to `upgrade-room` writes per-candidate red/green/cyan verification strips and 3D free-space violation centroids even when a candidate is rejected. The CLI also evaluates parametric recipes when an external candidate is supplied. Check each part's `selected_recipe` and each candidate's `accepted` field in the report. For an automatically aligned asset, `metadata.alignment` records uniform scale, yaw about capture-world up, capture-world translation in metres, and whether the fit used a supporting floor.
+With an image, `--art-direction` sends only a resized art image to the Codex CLI. It requires an existing design or effective directory. Reuse the saved `direction.json` for offline application to any design. Use the original design for new variations, since applying a second direction to an already edited effective directory can compound changes. Strength zero skips inference and styling. The separate `--reference` option retains the earlier color-only behavior on saved designs.
 
-Use `upgrade-room --library-dir DIR` to evaluate library meshes alongside explicit `--candidate` entries. For each selected physical part, discovery takes up to eight GLBs from `DIR/<part>/`. If that folder has no GLBs, it looks for top-level filenames containing the part name, then falls back to all top-level GLBs. Use `--parts` to limit discovery and upgrading.
+The model describes a palette, a shape family, finish, light colors, intensity, contrast and an abstract tile of up to 24 strokes. The compiler can reshape movable prototypes and add inset aprons. Fixed geometry, shared fixed prototypes, IDs, instance poses, lamp locations, camera keys and collider policy stay fixed. An unsuitable proposal can keep its original form. Actual bounds and collision surfaces can change. For large matte architecture the native Godot materials also use a repeating pigment and emissive mask. Those masks are regenerated from `effective/rig.json` and are absent from the standalone geometry GLBs. `style.json` records the application and any skipped prototypes. For art-directed output `world.json` points to the profile via `art_direction`. Its `reference` flag is specific to the separate `--reference` mode.
 
-After upgrading, `rebake-parts` projects calibrated HD photos onto new UV atlases for the named low-poly parts. Write the result to a new GLB and use that path when publishing the revision.
+### Scenon Studio
+
+Install `scenon[world]` and provide Godot (tested with 4.7.2). Saved designs run locally. Generating new furniture from a photo requires a signed-in Codex CLI. Start with a saved world or reopen a Studio export.
 
 ```sh
-python -m scenon rebake-parts "$v2_glb" "$raw" "$work/v2-textured.glb" \
-    --parts "$part" --texture-size 2048 --max-views 64
+scenon-designer first/design.json study/direction.json --output Exports
+scenon-designer Exports/Scene-EXAMPLE/studio.json
 ```
 
-### Repair generated assets with RGB-D feedback
+Drop a PNG, JPEG or WebP into the window or browse for it. Studio estimates a palette, light colors, edge family, finish and ornament from local image statistics. For a model-authored interpretation, import the `direction.json` from the preceding section. Drop another `design.json` to add a room. Only pass trusted native scene libraries to the optional `--library` flag.
 
-`assetize` (alias `assetize-room`) reads the installed scene's v1 mesh, writes a metric brief for each physical part, and verifies each round of candidates against the capture. The following command lets a local generator repair rejected parts and publishes the consolidated GLB through the scene's revision gate.
+Drag the divider to compare both views at the same camera pose. Drag elsewhere to turn, scroll to move, press Space to follow the camera route and Tab to switch style. Geometry acts on movable forms, Material controls finishes and surface patterns, and Lighting affects the whole room. Click a mesh or list entry to preserve its original shape and finish. Each visited room retains its own direction, mix, style and locks. New rooms inherit the current mix without any locks. Undo restores the previous mix and locks. Reset returns to the original and can be undone.
+
+Draft previews use the original or directed mesh and approximate color mixing. Without a cached direction the source stays visible during the first build. Wait for **Verified** to judge the exact result. Export snapshots the current settings, checks both styles, then writes a new directory without replacing previous work. Open `Godot/project.godot` for native editing. In Studio exports, `design.json` and `effective/` contain the applied design. Drop `studio.json` into Studio to recover the original design, direction, controls, style and locks. Direct edits in Godot do not flow back into this recipe. Studio saves one local draft per edited session in the Drafts/ subfolder of the export directory. Wait for **Draft saved** before interrupting a build. Click that badge to find the files. **Resume last** restores the latest session on startup, or drop a draft JSON to restore an older one. Drafts include the original designs and selected direction profiles. They omit image pixels, camera position, undo history and compiled scenes. Use Export for a verified Godot delivery.
+
+### Local art direction
+
+In Studio choose **Selection**, click one or more meshes or search for their IDs, then press **F** to frame them. Pick a reference or drop an image, adjust Geometry and Material, then click **Apply to N**. Click **Use room** to remove just those assignments. Deselect to hide the highlight. The divider always compares against the original design. Use Reset before editing for an otherwise untouched room.
+
+Each selected ID gets its own treatment computed from source geometry and colors. Reassigning one member leaves the rest of its group alone. Whole-room lighting remains shared. Whole-room locks suppress local edits until unlocked. Linked instances split only where their designs differ. Walls must be independent mesh instances. Fixed architecture keeps its shape, with decorative masks only on eligible surfaces. During preview, cached full-strength treatments can appear before rebuilding colliders. Wait for Verified before assessing final geometry.
+
+Local profiles are embedded in studio.json and session drafts. When present, the optional local array groups instance IDs by reference and strengths. The global direction.json alone cannot reproduce local assignments. Use studio.json with this version of Studio or rebuild the exported effective/ with this version of scenon world.
+
+### Replace furniture
+
+Choose **Replace**, select one unlocked movable item and press **F** to focus. Drop a photo of one piece of furniture. Only **Generate with Codex** sends the prepared photo, local dimensions and voxel pitch to the model. Invalid geometry can trigger one retry. Keep the selection until both styles verify. To work offline, drop a saved `Furniture/<id>.json` of similar size and choose **Load saved design**. Use **Restore previous furniture** to remove the override or Undo to step through edits.
+
+Drafts and `studio.json` embed replacement parts without photos. Each replacement is fitted per style to the previous local bounds, after room and selection treatments. It preserves the instance transform and original collision triangles. Openings or new details can differ from collision. Keep `Room.collision.glb` beside `Room.glb` for baking. The native Godot scenes embed collision.
+
+### Export an individual asset
+
+Select one movable item in **Library**, **Replace** or **Selection**. Click **Export 3D**, then the folder icon. Studio creates a fresh folder in `Assets/` under your output directory. It exports editable GLB files and, when Blender is on PATH or installed in /Applications, native .blend files. Each collection is marked as an asset. The root is at the bottom center, with centered child origins and material slots. Copy a shared material before changing only one part.
+
+Use **LowPoly** or **VoxelSolid** for part edits. **Voxel** preserves only game-visible surfaces. Moving a cushion can expose gaps. VoxelSolid adds internal contact faces and uses more triangles. The GLB coordinates are Y-up in metres. To recover the room placement, add the style pivot from asset.json, then apply the instance yaw and translation. Use **Import .blend** to explicitly apply Blender changes.
+
+For a standalone extraction from an effective design without launching Studio or Godot, choose a new output directory. Omit the Blender flag for GLB only.
+
+~~~sh
+python -m scenon.world.interchange first/design.json Table04 out/table --blender /Applications/Blender.app/Contents/MacOS/Blender
+~~~
+
+### Return edited furniture from Blender
+
+Select the same unlocked movable item in its original room. Keep the original parent empty named for the instance ID, parent every edited mesh to that hierarchy and keep the scene name LowPoly, Voxel or VoxelSolid. Save a copy. Drop one trusted .blend file or a pair onto Studio, or click **Import .blend**. This invokes local Blender with script auto-execution off. Only open trusted projects. Choose one file per style. A single import leaves the other style unchanged. The two styles are independently authored.
+
+Studio reads evaluated static triangles under that parent and per-face opaque constant Principled BSDF base colors. It preserves the room's shading settings, including roughness. It does not import animation, rigging, UV textures, custom nodes or the Blender world. Positions use the root's local space and are fitted to the previous local bounds on each axis. The original instance transform and collision remain fixed. Moving the whole root in Blender will not move the furniture in the game. Use the same room because IDs are local to a room.
+
+The edited mesh is stored inside the design and Studio recipe. Files are independent of the source .blend on replay. Both styles must verify before the change is applied. Undo, **Remove Blender edits**, export with **Export room**, or use **Export 3D** for another edit. Embedded mesh edits bypass procedural favorites. Keep the original .blend files for native modifiers and authoring data. The embedded copy stores evaluated meshes and base colors. No missing style is synthesized.
+
+**Runtime geometry.** Install the world extra. On build, only Blender-edited styles are optimized. Low Poly uses bounded simplification of closed components with sampled surface checks (up to 3.5 mm) and culling of fully enclosed triangles. Voxel merges compatible grid faces and removes internal contacts. Export 3D retains the full edit meshes, including imported VoxelSolid contact faces. Each affected style writes geometry.json with triangle counts by asset. Use compile_world(..., optimize=False) for an unreduced reference in a separate folder.
+
+The compiler writes Room.glb, individual asset GLBs and manifest.json before the Godot build. Asset GLBs have local coordinates, in metres with Y up. Room.glb already places each instance. Use linear vertex colors for albedo. For original_collision entries apply the instance transform once to the matching local mesh in Room.collision.glb. The Godot adapter interprets lighting, surface flags, collision and walkthrough controls.
+
+### Reuse generated furniture
+
+Click **+ Favorite** on a selected replacement to save its original parts locally under `Favorites/`. Favorites persist across sessions using the same output directory. In **Library** drag an entry onto a movable mesh or list row. Alternatively, choose the design and target and click **Fit to selection**. Batch replacement targets unlocked movable instances sharing the original asset key in this room. Hover to see the IDs. Undo restores the batch. Reuse performs no model calls. Each style fits the target bounds and keeps the original collision. Extreme aspect ratios can distort the design. Drafts and exports retain the actual parts even when opened without the library.
+
+## Shared scene interface
+
+Load a World style directory (`Room.glb` and `manifest.json`) or a Creation export (`world.glb` and `world.json`). Both expose stable instance IDs, prototypes, Y-up poses in metres, named mesh parts, materials, shadow and collision settings.
+
+```python
+from scenon.core.scene import Scene
+
+scene = Scene.load("room/LowPoly")
+chair = scene.instances["Chair"]
+chair.transform[0, 3] += 0.25
+chair.shadow = False
+scene.save("edited")
+```
+
+`transform` is the authored pose. `mesh_transform` includes any offset to the GLB pivot. Use `chair.world_mesh()` for a placed copy of all visible parts of one instance, or `scene.to_trimesh()` for the full hierarchy. `scene.triangles` counts visible geometry once per instance. Collision overrides remain in local coordinates. `save` writes geometry and metadata in the input format, including original collision meshes or Creation evidence and settings. It does not regenerate design files, per-asset exports or an engine project.
+
+### Static layout checks and repair
+
+Use `scenon.core.layout` on either native scene format. Supply movable IDs explicitly.
+Clearance is a sequence of world-space boxes given as pairs of minimum and maximum
+XYZ coordinates. For a World camera path, `scenon.world.validation.walk_clearance`
+converts sampled eye positions to conservative body and eye boxes.
+
+```python
+from scenon.core.layout import inspect, settle
+
+edges = [{"kind": "support", "parent": "Floor", "child": "Chair"}]
+aisle = [([.4, .075, -4], [.8, 1.505, 0])]
+report = inspect(scene, ["Chair"], edges, aisle)
+fixed, audit = settle(scene, ["Chair"], edges, aisle, limit=.12)
+fixed.save("candidate")
+```
+
+Run after geometry export and before baking the engine project. The opt-in pass
+returns a copy. It keeps `attach` groups rigid, pins groups containing fixed
+objects and limits translation per axis in metres. It accepts a candidate only
+when the set of failed support, contact, attachment, collision and clearance checks
+strictly shrinks. Inspect `audit["after"]` for unresolved failures and use engine
+verification on the final scene. A clearer layout can still change what a camera sees.
+
+## Phone video or photo folder input (`ingest`)
+
+Use `scenon ingest` to prepare a reusable capture for `scenon create` or the lower-level Creation tools. Run `python -m scenon.creation --help` to see the query, export and inspection commands.
 
 ```sh
-python -m scenon assetize "$work/scene" "$marks" "$raw" --parts "$part" \
-    --command-provider 'python generate_part.py' --work-dir "$work/assetize" \
-    --output-glb "$work/v2.glb" --report "$work/assetize.json" --publish
+scenon ingest ./scene.mp4 ./capture --max-frames 48 --scene-height-m 2.6 --level-from-depth --keep-sfm
+python -m scenon.creation ./capture query 0 100 100
 ```
 
-The generator reads `SCENON_BRIEF_JSON` and writes to `SCENON_OUTPUT_GLB`. It also receives `SCENON_PART_NAME`, `SCENON_ROUND_IDX` (starting at 1), `SCENON_FEEDBACK_JSON` and `SCENON_CUTOUT_PNG`. Optional paths are empty when absent. Each value also has a lowercase command placeholder, such as `{feedback_json}`. Repeat `--command-provider` or `--library-dir` to combine generators or libraries. Libraries contribute in round one. For an HTTP generator, pass `--http-provider URL --cutout-dir DIR` and optionally `--api-key-env VAR`. The multipart request includes the image, brief, part name, round index and any feedback JSON.
+The same command accepts a photo directory. Use overlapping views with parallax. `--adaptive` allocates frames by motion as well as elapsed time. `--keep-sfm` retains sparse points and tracks for Creation. Scale comes from the estimated vertical span unless you provide `--scale-meters`. Use `--depth-dir` for aligned 16-bit depth PNGs in millimetres.
 
-By default, an external candidate converges when the verifier accepts it and its total free-space violation ratio is at most 0.10. Only unconverged parts continue, for up to three rounds. Adjust these limits with `--target-fs-max` and `--max-rounds`. Inspect `round_*/feedback/` for the reason, local violation centroid and diagnostic overlay path. The report lists each round's candidates and the final selected recipes. Without providers, the verifier evaluates built-in parametric recipes. Floor healing is enabled by default.
+See the [delivery guide](../docs/scene_understanding/creation80/DELIVERY.md) for scene evaluation and Godot playback.
 
-`--rebake-uv auto` preserves upgraded parts with an artist base-color texture and bakes capture photos onto untextured upgrades at 1024 px. Use `always` to rebake every upgrade, `never` to skip baking, or `--rebake-size` to change the resolution. Omit `--publish` to inspect the final GLB before installation.
+### Optional Gaussian reference
 
-## Publish a scene revision
+For a static scene, predict depth at a calibrated camera from other registered RGB-D frames. Frame numbers are zero-based. The examples use frames 0, 1, 3 and 4 as sources and only the calibration of frame 2 as the target.
 
 ```sh
-python -m scenon revise "$work/scene" "$v2_glb" "$marks" "$raw" --edits "$edits_json"
-python -m scenon open "$work/scene"
+python -m scenon.creation ./capture query 2 100 100 --gs-from 0 1 3 4
+python -m scenon.creation ./capture inspect ./world.glb --frames 2 --gs-from 0 1 3 4
 ```
 
-The edit file maps source selection names to changes. This example colors the tabletop cyan and moves it half a metre along the positive X axis.
-
-```json
-{"DiningTabletop": {"material_rgba": [0, 1, 1, 1], "translation_world_m": [0.5, 0, 0]}}
-```
-
-`material_path` accepts a Godot resource path or a path relative to the installed room. An RGBA edit adjusts a per-part copy of the finish. Omit `--edits` to replay the authored material override and translation for each selected part. Supplied fields take precedence over the corresponding authored values.
-
-The JSON result names the content-hashed transfer report and gives the publication decision. A blocked part leaves the active layout intact and returns exit status 1. Use `--allow-blocked` to inspect the revision in Godot with blocked edits suppressed. Press **C** in the preview to confirm pending split displacements. Reopening the same GLB restores the decision. A changed GLB requires a fresh confirmation. [Godot workflow](templates/godot_scene/README.md)
-
-For native Blender editing, install [Scenon Room Bridge](../examples/blender_addon/scenon_bridge.py) via **Edit → Preferences → Add-ons → Install from Disk** to import the installed `room-*.glb`, inspect or tag `part_id` properties, export `v2.glb` with glTF extras intact, and publish revisions directly back to Godot. [Blender add-on guide](../examples/blender_addon/README.md)
-
-## Verification
-
-`python -m scenon smoke` runs the full test suite. To render and compare the default 41069021 room before and after a material edit, run the following with Godot and FFmpeg on your path.
-
-```sh
-python -m scenon check-room "$work/frozen" "$raw" "$work/review" --godot godot --ffmpeg ffmpeg
-```
+Without `--gs-from`, Creation uses the original capture. With it, the provider keeps visible reprojected depths and uses Gaussian Splatting to fill supported gaps. The default sampling stride is 4. Use `--stride 1` for full resolution. A query reports the method, Gaussian support and disagreement. Unsupported rays return null depth. Derived views have a `gs:` prefix and cannot enter the CLI revision journal. Fit once in Python to query several cameras.
 
 ## Source layout
 
+`create/` coordinates autonomous authoring and replay. It uses `creation/` for calibrated observations and grouped scenes, `world/` for native Low Poly and Voxel builds, and `delivery/` for Godot verification. Run `python -m scenon.creation` to use the capture and scene tools independently.
+
 | Path | Responsibility |
 | --- | --- |
-| `cli.py` | Arguments and dispatch for the public commands |
-| `core/` | Metric observations, reconstruction, visibility, GLB I/O, `scene_export`, `scene_package`, `scene_upgrade` and `scene_transfer` |
-| `frontends/` | Multi-view part selection, RGBA cutouts, `scene_audit` / `scene_plan` / `build_scene`, `render_qa`, and external/cloud mesh candidate providers |
-| `adapters/arkitscenes.py` | Raw archive reader, calibration, freeze verification and ARKitScenes room conventions |
-| `adapters/tum_rgbd.py` | TUM directory and archive reader, timestamp registration, rectification and room commands |
-| `adapters/polycam.py` | Polycam Raw and Nerfstudio `transforms.json` reader, calibration and room commands |
-| `adapters/video_ingest.py` | Phone video / photo folder keyframe selection, CPU `pycolmap` SfM, and stereo depth ingestion |
-| `reference/` | Fit selections for captures 41069021 and 42445991 |
-| `templates/godot_scene/` | In-package Godot 4 scene template, Walk review controls, style shaders & EditorPlugin |
-| `../examples/blender_addon/` | Single-file Blender 4.x / 5.3 companion add-on for editing and publishing rooms |
-| `checks/` | Smoke runner, room review and Blender/Godot transfer benchmark |
-| `tests/` | CLI, core, adapter and Godot package tests |
+| `cli.py` | Dispatch `create`, `restyle`, `deliver`, `world`, `intent`, `ingest` and `doctor` |
+| `adapters/video_ingest.py`, `adapters/sfm.py` | Frame selection, COLMAP registration, retries and capture export |
+| `adapters/depth.py`, `adapters/leveling.py` | Stereo and monocular depth, cross-view filtering and gravity alignment |
+| `adapters/hero_providers.py`, `adapters/hero_http.py` | Image-to-3D providers, destination checks, redirects and transport deadlines |
+| `core/glb.py`, `core/scene.py` | Binary glTF data and the shared editable scene interface |
+| `core/json_io.py`, `core/paths.py` | JSON I/O and local file checks |
+| `core/executables.py` | Godot and Blender discovery |
+| `core/collision.py`, `core/visibility.py` | Mesh intersections and calibrated depth rendering |
+| `core/layout.py`, `core/placement.py` | Public layout checks, surface measurements, relationships and clearance |
+| `core/settle.py`, `core/sweep.py`, `core/tolerances.py` | Bounded repairs, contact intervals and shared placement tolerances |
+| `core/styles.py` | Style profiles, validation policies, shaders, lighting defaults and moods |
+| `create/pipeline.py`, `create/agent.py` | Pipeline checkpoints and isolated Codex calls |
+| `create/frame.py` | Floor alignment, ceiling detection and key views |
+| `create/bind.py`, `create/binding_rules.py` | Intent binding, multi-view lifting, style hints and object relation rules |
+| `create/author.py`, `create/batch_author.py` | Scene compilation, parallel object batches and targeted repairs |
+| `create/looks.py` | Indoor and outdoor prompts, style guidance and lighting rigs |
+| `create/assets.py` | Hero selection, fit checks and asset plans for replay |
+| `create/geometry.py`, `create/seating.py` | Geometry checks and vertical seating of connected groups |
+| `create/clearance.py`, `create/canopy.py` | Floor and overhead coverage, settling targets and camera clearance |
+| `create/compile.py`, `create/corridor.py` | Edit probes, delivery settings, walk routes and blocker diagnostics |
+| `create/refine.py`, `create/refine_gates.py`, `create/critique.py` | Refinement, edit permissions, repair prompts and engineering acceptance |
+| `create/restyle.py`, `create/projection.py` | Checkpoint replay, mood settings and calibrated source view selection |
+| `create/temporal.py`, `create/compare85.py` | Moving-camera stability checks and comparisons of delivered scenes |
+| `creation/` | Capture queries, grouped construction, tracking, relations, repair and verification |
+| `creation/depth.py`, `creation/observe.py` | Calibrated views, backprojection, surface sampling and depth transfer |
+| `creation/hero.py`, `creation/hero_sanitize.py` | Hero mesh decoding, fitting and validation of generated GLBs |
+| `creation/hero_library/`, `creation/endfield_hero_library/` | Native Genshin and Endfield GLBs and their indexes |
+| `creation/projection.py`, `creation/restyle.py` | Planar texture export, material translation and geometry preservation checks |
+| `delivery/config.py`, `delivery/build.py` | Resolve native sources, bake `Atelier.scn`, package and verify `Game.zip` |
+| `delivery/textures.py`, `delivery/review.py` | Check embedded textures and UV bindings, generate offline review |
+| `delivery/templates/` | Godot project, runtime, shaders, mood controls and verification scripts |
+| `intent/` | Brief interpretation, design permissions, proposals and review |
+| `style/color.py`, `style/lowpoly.py`, `style/voxel.py` | OKLab harmonization, mesh reduction and voxel meshing |
+| `style/packs.py`, `style/handpainted.py`, `style/endfield.py` | Material pack interface, painted Genshin tiles and Endfield PBR finishes |
+| `world/` | Dual-style authoring, art direction, furniture edits, compilation and runtime meshes |
+| `world/primitives.py` | Shared asset identifiers, style names and bounds |
+| `world/blender/` | Blender add-on backend, room and asset export, .blend round trips and verification |
+| `world/ports/` | FBX export and [editor probes](world/ports/README.md) for Blender, Godot, Unity and Unreal |
+| `world/studio/` | `scenon-designer`, Godot UI, visual feedback and paired room reviews |
+| `world/engine.py`, `world/templates/` | Bake `LowPoly.scn` and `Voxel.scn` together and verify the shared camera route |
+| [Tests](tests/README.md) | Development checks |

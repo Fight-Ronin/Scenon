@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   unit-tests:
-    name: Core, Adapter & CLI Tests (Python ${{ matrix.python-version }})
+    name: Scenon tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -27,19 +27,118 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
-      - name: Install Scenon with repair extras
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[repair]"
+      - name: Install Scenon and test dependencies
+        run: python -m pip install -e ".[all,dev]"
 
       - name: Verify environment diagnostics
         run: |
           python -m scenon doctor
           python -m scenon doctor --json
 
-      - name: Verify scene-agnostic core boundary and full test suite
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
+      - name: Run the repository tests
+        run: python -B -m pytest -q
+
+  wheel-smoke:
+    name: Installed wheel (Python 3.13)
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Build the wheel
         run: |
-          python -m unittest scenon/tests/test_core_scene_agnostic.py -v
-          python -m unittest discover -s scenon/tests -p "test_*.py" -v
+          python -m pip install "setuptools>=77"
+          python -m pip wheel --no-deps --no-build-isolation --wheel-dir /tmp/dist .
+
+      - name: Install and check the wheel outside the checkout
+        working-directory: /tmp
+        run: |
+          unset PYTHONPATH
+          python -m venv /tmp/wheel-venv
+          source /tmp/wheel-venv/bin/activate
+          python -m pip install /tmp/dist/scenon-*.whl
+          scenon doctor
+          scenon doctor --json
+          scenon --help
+          for command in create restyle deliver world intent ingest; do
+            scenon "$command" --help
+          done
+
+          python - <<'PY'
+          import json
+          import sys
+          from hashlib import sha256
+          from importlib.resources import files
+          from pathlib import Path
+
+          from scenon.core.styles import PROFILES, template_shaders
+
+          package = files("scenon")
+          assert package.resolve().is_relative_to(Path(sys.prefix).resolve()), package
+          assert set(PROFILES) == {"lowpoly", "voxel", "ink", "toon", "genshin", "endfield"}, PROFILES
+          for shader in template_shaders():
+              assert (package / "delivery" / "templates" / shader).is_file(), shader
+
+          for lib_name in ("scenon.creation.hero_library", "scenon.creation.endfield_hero_library"):
+              library = files(lib_name)
+              assets = json.loads((library / "index.json").read_text(encoding="utf-8"))["assets"]
+              names = {asset["file"] for asset in assets}
+              assert len(assets) == len(names) == 12, (lib_name, names)
+              assert names == {p.name for p in library.glob("*.glb")}, (lib_name, names)
+              for asset in assets:
+                  path = library / asset["file"]
+                  assert sha256(path.read_bytes()).hexdigest() == asset["sha256"], path
+          PY
+
+  godot-headless:
+    name: Godot 4.7.2 headless integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Cache the Godot archive
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot.zip
+          key: godot-4.7.2-stable-linux-x86_64
+
+      - name: Download Godot 4.7.2 stable
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          curl --fail --location --retry 3 --output /tmp/godot.zip \
+            https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+
+      - name: Extract and verify Godot
+        run: |
+          binary=Godot_v4.7.2-stable_linux.x86_64
+          unzip -q /tmp/godot.zip "$binary" -d /tmp
+          chmod +x "/tmp/$binary"
+          version=$("/tmp/$binary" --version)
+          echo "$version"
+          [[ "$version" =~ ^4\.7\.2(\.|$) ]]
+          echo "GODOT=/tmp/$binary" >> "$GITHUB_ENV"
+
+      - name: Install Scenon and test dependencies
+        run: python -m pip install -e ".[all,dev]"
+
+      # Godot bakes and verifies real archives headlessly, including routes,
+      # style bindings and save/reopen. Forward+ display tests skip on headless Linux.
+      - name: Run delivery and integration suites
+        run: |
+          python -B -m pytest -q -rs \
+            scenon/tests/test_delivery.py \
+            scenon/tests/test_genshin_delivery.py \
+            scenon/tests/test_endfield_delivery.py \
+            scenon/tests/test_restyle.py \
+            scenon/tests/test_temporal.py \
+            scenon/tests/test_create.py

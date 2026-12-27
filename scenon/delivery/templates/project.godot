@@ -1,0 +1,15 @@
+config_version=5
+[application]
+config/name="Scenon World"
+run/main_scene="res://Walk.tscn"
+config/features=PackedStringArray("4.4","Forward Plus")
+[display]
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="viewport"
+[rendering]
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/msaa_3d=2
+environment/ssao/quality=3
+lights_and_shadows/positional_shadow/atlas_size=4096
+lights_and_shadows/positional_shadow/soft_shadow_filter_quality=3

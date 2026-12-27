@@ -1,0 +1,6 @@
+[gd_scene load_steps=3 format=3]
+[ext_resource type="Script" path="res://walk.gd" id="1"]
+[ext_resource type="PackedScene" path="res://Atelier.scn" id="2"]
+[node name="World" type="Node3D"]
+script = ExtResource("1")
+[node name="Atelier" parent="." instance=ExtResource("2")]

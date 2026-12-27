@@ -1,0 +1,197 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "id": "ef_sofa_modular_01",
+      "class": "sofa",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_sofa_modular_01.glb",
+      "span_xyz": [
+        2.119999885559082,
+        0.9200000166893005,
+        0.8700000047683716
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "b2b9e2028a80d4c77f158cd9b9acdc0e7a87607df1e1d3d294911fd38a3bce58"
+    },
+    {
+      "id": "ef_sofa_compact_01",
+      "class": "sofa",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_sofa_compact_01.glb",
+      "span_xyz": [
+        1.4500000476837158,
+        0.8600000143051147,
+        0.8500000238418579
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "62e32fba82b9cdd1ea1be40f7a8fe7eb219fd41934e0a495728a4f95f5d320ba"
+    },
+    {
+      "id": "ef_armchair_frame_01",
+      "class": "armchair",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_armchair_frame_01.glb",
+      "span_xyz": [
+        0.8500000238418579,
+        0.9200000166893005,
+        0.8500000238418579
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "710264caed2e1f37644ddfebead25976dd301f78a69c3159d142a8312e863dfc"
+    },
+    {
+      "id": "ef_dining_chair_01",
+      "class": "chair",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_dining_chair_01.glb",
+      "span_xyz": [
+        0.47999998927116394,
+        0.9399999976158142,
+        0.5501800179481506
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "7834415c45aaa4bacd6009fc60a10ff1abb8cf30b5e8dc944831812d78e981e2"
+    },
+    {
+      "id": "ef_dining_table_01",
+      "class": "table",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_dining_table_01.glb",
+      "span_xyz": [
+        1.6200000047683716,
+        0.7599999904632568,
+        0.8700000047683716
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "509f5cb0d9b69ac94dc58e9f4f2eb002267307757620dadda0ec9d5abb8607a9"
+    },
+    {
+      "id": "ef_side_table_01",
+      "class": "side_table",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_side_table_01.glb",
+      "span_xyz": [
+        0.550000011920929,
+        0.5600000023841858,
+        0.550000011920929
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "b8e4b345f81150717c82917d3fea5af3f2f382f304b07c0abf89686fef5985d5"
+    },
+    {
+      "id": "ef_side_table_rect_01",
+      "class": "side_table",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_side_table_rect_01.glb",
+      "span_xyz": [
+        0.550000011920929,
+        0.5400000214576721,
+        0.45899999141693115
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "48b029b53daa0a2308bdc936d1fe20cd108716a29febac2a5478e25026694dae"
+    },
+    {
+      "id": "ef_chest_case_01",
+      "class": "chest",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_chest_case_01.glb",
+      "span_xyz": [
+        0.6060000061988831,
+        0.36000001430511475,
+        0.375
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "7566e64fd7650290856adb44206fdc430d6393eaa4220cc913a98d30affd3268"
+    },
+    {
+      "id": "ef_cabinet_tall_01",
+      "class": "cabinet",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_cabinet_tall_01.glb",
+      "span_xyz": [
+        0.9599999785423279,
+        1.840000033378601,
+        0.5600000023841858
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "cd9c6523507dd5b95745272af748f7592dbe91a249de7c40e0295b5660cf72d1"
+    },
+    {
+      "id": "ef_sideboard_low_01",
+      "class": "cabinet",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_sideboard_low_01.glb",
+      "span_xyz": [
+        1.399999976158142,
+        0.5799999833106995,
+        0.4399999976158142
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "6f3771a185976b935ce09e610a401e245919af896bbf6563f3adf9984467083a"
+    },
+    {
+      "id": "ef_lamp_floor_01",
+      "class": "lamp",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_lamp_floor_01.glb",
+      "span_xyz": [
+        0.46000000834465027,
+        1.6799999475479126,
+        0.46000000834465027
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "4bc671f27f80db4007a0a6f06c819349c423649c87c9f3e86593c0fa72f6ffb7"
+    },
+    {
+      "id": "ef_plant_planter_01",
+      "class": "plant",
+      "styles": [
+        "endfield"
+      ],
+      "file": "ef_plant_planter_01.glb",
+      "span_xyz": [
+        0.9100000262260437,
+        1.1799999475479126,
+        0.8500000238418579
+      ],
+      "up": "+Y",
+      "front": "-Z",
+      "sha256": "a2cb7bd81074e1d228ca8962e4effe6496a83f4142d5734995c5d4c45dcad878"
+    }
+  ]
+}
