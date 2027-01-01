@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from .color import harmonize_base_color
+from .semantic_rules import HANDPAINTED_MATERIAL_RULES, automatic_material
 
 VERSION = 3
 HARMONIZATION_VERSION = 3
@@ -27,6 +28,7 @@ RECIPES = {
     "glazed_ceramic": ("ceramic", (.4, .4), .16, 0),
     "brushed_brass": ("metal", (.4, .4), .24, .96),
 }
+_DEFAULT = {row[0]: key for key, row in RECIPES.items() if key != "hearth_stone"}
 
 
 def resolve(material_id, family, role):
@@ -36,14 +38,7 @@ def resolve(material_id, family, role):
         if RECIPES[material_id][0] != family:
             raise ValueError(f"material_id {material_id!r} conflicts with family {family!r}")
         return material_id
-    role = role.lower()
-    if family == "matte" and any(s in role for s in ("stone", "hearth", "fireplace", "brick")):
-        return "hearth_stone"
-    if family == "wood" and any(s in role for s in ("floor", "plank", "oak", "deck", "beam")):
-        return "oak_planks"
-    if family == "fabric" and any(s in role for s in ("rug", "carpet", "tapestry")):
-        return "woven_rug"
-    return {row[0]: key for key, row in RECIPES.items() if key != "hearth_stone"}.get(family)
+    return automatic_material(HANDPAINTED_MATERIAL_RULES, family, role, _DEFAULT)
 
 
 def scalar_color(family, color, uid):

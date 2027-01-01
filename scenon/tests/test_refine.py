@@ -219,7 +219,7 @@ def test_settle_protects_reachable_doorway(tmp_path):
     groups = [
         {"uid": uid, "at": [x, 0, z], "parts": [{"op": "box", "at": [0, .5, 0], "size": [width, 1, depth]}]}
         for uid, x, z, width, depth in [
-            ("Left", -1.55, 0, 2.10, .2), ("Right", 2.2, 0, .6, .2),
+            ("Left", -1.53, 0, 2.10, .2), ("Right", 2.2, 0, .6, .2),
             ("Shelf", .72, 0, .6, 1), ("BoxA", 1.02, -.26, .6, .48), ("BoxB", 1.02, .26, .6, .48),
         ]
     ]
@@ -377,6 +377,15 @@ def test_final_diagnosis_rechecks_drift_in_resumed_checkpoint(tmp_path, mounted_
     drifted = read(checkpoint)
     drifted["groups"][-1]["at"][0] += 16e-6
     write(checkpoint, drifted)
+    with pytest.raises(ValueError, match="round 1 geometry digest mismatch"):
+        refine_scene(spec, scene_dir, _base_obs(), binding, "toon", work, max_rounds=1, resume=True)
+
+    # Even a matching geometry digest cannot replace the final independent diagnosis.
+    from scenon.core.glb import geometry_digest
+    record = checkpoint.with_name("record.json")
+    cached = read(record)
+    cached["after"]["geometry_sha256"] = geometry_digest(compile_spec(drifted, tmp_path / "old", binding, "toon"))
+    write(record, cached)
     _, _, summary = refine_scene(spec, scene_dir, _base_obs(), binding, "toon", work,
                                  max_rounds=1, resume=True, runner=lambda *args: pytest.fail("Expected resume"))
     assert summary["history"][0]["after"]["passed_hard"]
@@ -944,6 +953,10 @@ def test_support_permissions_follow_parent_to_child_only(tmp_path, role):
 def test_critique_prompt_explains_attach_and_directional_support():
     prompt = _critique_prompt({"missing_bound": [], "locked": []}, {}, {"intent": "", "objects": []}, "toon", 1)
     assert all(term in prompt.lower() for term in ("attach", "bidirectional", "support", "parent", "child", "static"))
+    rejected = [{"op": "move", "uid": "Pot", "delta": [0.0, 0.0, 0.22], "reason": "Introduced new collision"}]
+    r2 = _critique_prompt({"missing_bound": [], "locked": []}, {}, {"intent": "", "objects": []}, "toon", 2,
+                          prior_rejected=rejected)
+    assert "Previously rejected edits" in r2 and "Introduced new collision" in r2
 
 
 def test_fault_3_locked_coupling_refused_with_causal_chain(tmp_path):

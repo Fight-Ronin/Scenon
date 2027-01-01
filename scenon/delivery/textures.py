@@ -88,17 +88,26 @@ def _geometry(doc, binary, prim):
     return data, idx
 
 
+def _uv_valid_mask(data, idx, uv, *, max_degenerate: float = 0.01):
+    tri = data[f"TEXCOORD_{uv}"][idx].astype(float).reshape(-1, 3, 2)
+    (u, v), (s, t) = ((tri[:, i] - tri[:, 0]).T for i in (1, 2))
+    det = u * t - v * s
+    valid = np.abs(det) > 1e-12
+    if not np.any(valid) or float(np.mean(~valid)) > max_degenerate:
+        raise ValueError("UV derivative / tangent handedness mismatch")
+    return u, v, s, t, det, valid
+
+
 def _check_frame(data, idx, uv):
-    def edges(a):
-        tri = a[idx].astype(float).reshape(-1, 3, a.shape[1])
-        return tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0]
-    (u, v), (s, t) = (e.T for e in edges(data[f"TEXCOORD_{uv}"]))
-    a, b = edges(data["POSITION"])
-    sign = np.sign(u*t-v*s)[:, None]
-    tangent = data["TANGENT"][idx]
-    bitangent = np.cross(data["NORMAL"][idx], tangent[:, :3])*tangent[:, 3:]
-    dv = (b*u[:, None]-a*s[:, None])*sign
-    du = (a*t[:, None]-b*v[:, None])*sign
+    u, v, s, t, det, valid = _uv_valid_mask(data, idx, uv)
+    pos = data["POSITION"][idx].astype(float).reshape(-1, 3, 3)
+    a, b = pos[:, 1] - pos[:, 0], pos[:, 2] - pos[:, 0]
+    sign = np.sign(det[valid])[:, None]
+    v_idx = idx.reshape(-1, 3)[valid].ravel()
+    tangent = data["TANGENT"][v_idx]
+    bitangent = np.cross(data["NORMAL"][v_idx], tangent[:, :3])*tangent[:, 3:]
+    dv = (b[valid]*u[valid, None]-a[valid]*s[valid, None])*sign
+    du = (a[valid]*t[valid, None]-b[valid]*v[valid, None])*sign
     if (np.any((dv.repeat(3, 0)*bitangent).sum(1) <= 0)
             or np.any((du.repeat(3, 0)*tangent[:, :3]).sum(1) <= 0)):
         raise ValueError("UV derivative / tangent handedness mismatch")
@@ -174,10 +183,18 @@ def texture_manifest(path, config):
                 raise ValueError(f"Incomplete UV declarations for {name}")
             if "normal" in maps:
                 _check_frame(data, idx, maps["normal"]["uv"])
+            checked_uvs = {maps["normal"]["uv"]} if "normal" in maps else set()
+            planar_uv = maps["albedo"]["uv"] if part.get("projection") == "source_planar" and "albedo" in maps else None
+            for uv_idx in {m["uv"] for m in maps.values()} - checked_uvs:
+                # Planar projection of 3D relief onto a wall plane legitimately maps edge-on faces to zero area.
+                _uv_valid_mask(data, idx, uv_idx, max_degenerate=1.0 if uv_idx == planar_uv else 0.01)
             # Compare expanded triangle corners in glTF winding, even if the importer reindexes.
             charts = {k: sha256(a[idx].tobytes()).hexdigest() for k, a in data.items() if k.startswith("TEXCOORD")}
+            extension = material.get("extensions", {}).get("KHR_materials_emissive_strength", {})
+            strength = float(extension.get("emissiveStrength", 1.0))
             factors = dict(facet=pbr.get("baseColorFactor", [1]*4), roughness=pbr.get("roughnessFactor", 1),
-                           metallic=pbr.get("metallicFactor", 1), emission=material.get("emissiveFactor", [0]*3),
+                           metallic=pbr.get("metallicFactor", 1),
+                           emission=[float(v) * strength for v in material.get("emissiveFactor", [0]*3)],
                            normal_scale=(infos["normal"] or {}).get("scale", 1),
                            ao_strength=(infos["ao"] or {}).get("strength", 1),
                            cull=2 if material.get("doubleSided") else 0,

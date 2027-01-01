@@ -418,7 +418,11 @@ def test_offline_restyle_uses_external_hero_cache(room, tmp_path, monkeypatch):
         write(work / (name + ".json"), value)
     monkeypatch.setattr(assets, "_cloud", lambda *a, **kw: pytest.fail("unexpected generation"))
     monkeypatch.setattr("scenon.core.executables.godot_executable", lambda _: "unused")
-    monkeypatch.setattr("scenon.delivery.build.deliver", lambda *a, **kw: {})
+    def deliver_draft(scene, dest, *args, **kwargs):
+        dest.mkdir()
+        return {}
+
+    monkeypatch.setattr("scenon.delivery.build.deliver", deliver_draft)
     dest = tmp_path / "out"
     with pytest.raises(ValueError, match="requires hero_cache"):
         restyle_scene(work, dest, style="endfield")
@@ -822,3 +826,16 @@ def test_native_hero_masks_and_data_maps(room, tmp_path):
             np.testing.assert_array_equal(result[..., 3], pixels[..., 3])
         else:
             np.testing.assert_array_equal(result, pixels)
+
+
+@pytest.mark.parametrize("role", ["locked", "static"])
+def test_fixed_props_never_consume_focal_slot_or_reach_cloud(room, tmp_path, role):
+    spec, binding, obs = room
+    obs["capture_dir"] = str(_make_synthetic_capture(tmp_path / "cap", n_frames=1))
+    spec["groups"].append(_box("LargeChair", [-1.6, 0, 0], [1.1, 1, 1]))
+    binding["objects"].append(dict(binding["objects"][0], uid="LargeChair", role=role))
+    scene = Scene.load(compile_spec(spec, tmp_path / "ref", binding, "genshin"))
+    assert assets.select_focal_uids(binding, scene, obs, 1, hero_library=tmp_path / "none") == ["DiningChair"]
+    provider = Provider(b"unused")
+    _resolve(room, tmp_path / "work", hero_provider=provider, cloud_uids=["LargeChair"])
+    assert not provider.calls

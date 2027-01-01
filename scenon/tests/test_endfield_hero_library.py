@@ -285,8 +285,14 @@ def test_sanitized_http_pin_and_offline_restyle(room, tmp_path, dirty_service, m
     for name, value in zip(("stage1_observation", "stage2_binding", "stage3_spec"), (obs, binding, spec)):
         write(work/(name+".json"), value)
     monkeypatch.setattr("scenon.core.executables.godot_executable", lambda _: "unused")
-    monkeypatch.setattr("scenon.delivery.build.deliver", lambda *args, **kw: {})
+
+    def fake_deliver(_source, output, *args, **kw):
+        Path(output).mkdir(parents=True, exist_ok=True)
+        return {}
+
+    monkeypatch.setattr("scenon.delivery.build.deliver", fake_deliver)
     main(["restyle", str(work), str(tmp_path/"destination"), "--style", "genshin"])
+    assert (tmp_path/"destination").is_dir()
     assert len(calls) == 4
     for patch in (dict(cache_hashes={}), dict(source_sha256="0"*64),
                   dict(normalization=dict(row["normalization"], uniform_scale=2))):

@@ -1,9 +1,9 @@
 """Group-level Stage 3 repairs and concurrent authoring of related objects."""
-import ast
 from collections import Counter
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
@@ -12,18 +12,22 @@ import numpy as np
 
 from ..core.json_io import write
 from ..core.placement import _center_of_mass, _surface
-from ..creation.construct import FAMILIES, get_pack
+from ..creation.construct import FAMILIES, SCALAR_FINISH, get_pack, is_explicit_scalar, part_family as _part_family
 from ..creation.observe import Capture
+from ..creation.restyle import (active_theme_pack, current_style_spec, get_theme_pack, matte_rewrite,
+                                theme_part_family, translated_pigment, translated_source_family)
 from . import agent
 from .bind import _is_arch_uid, sanitize_uid
 from .frame import verified_views
-from .looks import OUTDOOR_FLOOR_MATERIAL_RULE, STYLE_GUIDANCE
-from .seating import _iter_relations, _uid, resolve_endpoint, seat_shallow_floor_dips, valid_raw_uid
+from .looks import ORGANIC_PART_GUIDANCE, OUTDOOR_FLOOR_MATERIAL_RULE, STYLE_GUIDANCE, theme_guidance
+from .repair_split import extract_failing_uids, partition_repair_components, relation_neighbors
+from .seating import _components, _iter_relations, _uid, resolve_endpoint, seat_shallow_floor_dips, valid_raw_uid
 
 _GROUP_FORMAT = f"""Each group has uid, at, yaw, collider, shadow, pattern (0..3) and nonempty parts.
 Use degrees for yaw and part rot. Each part has op, color "#rrggbb", family from {json.dumps(sorted(FAMILIES))}
 and local geometry. Use box(at,size,r bevel 0..1), loft(at,size,profile [fraction,scaleA,scaleB] rows),
-rod(a,b,r), ball(at,radii) or pipe(path,r)."""
+rod(a,b,r), ball(at,radii) or pipe(path,r).
+{ORGANIC_PART_GUIDANCE}"""
 
 
 def sanitize_material_id(material_id, family: str, style: str, uid: str) -> str | None:
@@ -39,24 +43,28 @@ def sanitize_material_id(material_id, family: str, style: str, uid: str) -> str 
         return None
 
 
-def _part_family(part):
-    family = str(part.get("family", "matte")).lower()
-    return family if family in FAMILIES else "matte"
-
-
 def resolve_part_material(part, style, raw_uid, canon_uid) -> tuple[str, str, str | None]:
     """Return the compile family, saved family and material ID used by both."""
-    family = _part_family(part)
+    theme = get_theme_pack(style)
+    family = theme_part_family(part, theme, raw_uid, canon_uid)
     pack = get_pack(style)
-    if pack is None:
+    if pack is None or is_explicit_scalar(part, style):
         return family, family, None
 
     explicit = sanitize_material_id(part.get("material_id"), family, style, canon_uid)
+    # A theme can authorize a cross-family ID for the canonical UID alone.
+    # Keep the authored family so later themes can revalidate that authorization.
+    if raw_uid != canon_uid and theme:
+        override = theme.role_material(family, canon_uid)
+        if explicit is not None and explicit == override:
+            return family, family, explicit
+        if explicit is None and (override or theme.role_material(family, raw_uid)):
+            return family, family, None
     canon_key = explicit if explicit is not None else pack.resolve(None, family, canon_uid)
     saved_family, saved_material_id = family, None
     if canon_key is None:
         # Both exporters treat a scalar matte graphic as unlit.
-        if family == "matte" and raw_uid != canon_uid and pack.resolve(None, family, raw_uid) is not None:
+        if family == "matte" and matte_rewrite(style, raw_uid, canon_uid):
             saved_family = "unlit"
     elif explicit is not None and sanitize_material_id(explicit, family, style, raw_uid) == explicit:
         saved_material_id = explicit
@@ -71,9 +79,7 @@ def resolve_part_material(part, style, raw_uid, canon_uid) -> tuple[str, str, st
             return (saved_family == pack.RECIPES[saved_material_id][0]
                     and sanitize_material_id(saved_material_id, candidate, style, canon_uid) == saved_material_id
                     and sanitize_material_id(saved_material_id, candidate, style, raw_uid) != saved_material_id)
-        return (candidate == "matte" and saved_family == "unlit"
-                and pack.resolve(None, candidate, canon_uid) is None
-                and pack.resolve(None, candidate, raw_uid) is not None)
+        return candidate == "matte" and saved_family == "unlit" and matte_rewrite(style, raw_uid, canon_uid)
 
     compile_family = family
     hint = part.get("_compile_family")
@@ -84,6 +90,20 @@ def resolve_part_material(part, style, raw_uid, canon_uid) -> tuple[str, str, st
         if candidate in FAMILIES and candidate != family and can_compile_as(candidate):
             compile_family = candidate
     return compile_family, saved_family, saved_material_id
+
+
+def compile_part_material(part, style, raw_uid, uid):
+    """Apply theme rules to the source family, falling back to the saved translation."""
+    if is_explicit_scalar(part, style):
+        return part["family"], SCALAR_FINISH
+    family, _, key = resolve_part_material(part, style, raw_uid, uid)
+    if original := translated_source_family(part, style, raw_uid, uid):
+        theme = get_theme_pack(style)
+        if theme and theme.role_material(original, uid):
+            return original, None
+        if part.get("material_id") is None:
+            return family, SCALAR_FINISH
+    return family, key
 
 
 def _clone_value(value, memo=None):
@@ -169,12 +189,25 @@ def sanitize_spec_materials(spec: dict, style: str) -> dict:
                 # A cycle can make the group or spec itself a part. Its sanitized fields win.
                 cleaned.clear()
                 cleaned.update((k, _clone_value(v, memo)) for k, v in part.items()
-                               if k not in ("material_id", "_compile_family"))
+                               if k not in ("material_id", "_compile_family", "_translated_material",
+                                            "_translated_color", "_explicit_scalar"))
                 compile_family, saved_family, material_id = resolve_part_material(part, style, raw_uid, canon_uid)
                 if saved_family != _part_family(part):
                     cleaned["family"] = saved_family
                 if material_id is not None:
                     cleaned["material_id"] = material_id
+                source_family = translated_source_family(part, style, raw_uid, canon_uid)
+                if style == "genshin" and (pigment := translated_pigment(part)):
+                    cleaned["_translated_color"] = pigment
+                # Both synthesized IDs and matte-to-unlit UID rewrites are automatic.
+                if raw_uid != canon_uid and ((material_id and material_id != part.get("material_id"))
+                                              or (compile_family == "matte" and saved_family == "unlit")):
+                    source_family = compile_family
+                if source_family:
+                    cleaned["_translated_material"] = dict(style=style, family=saved_family,
+                                                           material_id=material_id, source_family=source_family)
+                elif is_explicit_scalar(part, style):
+                    cleaned["_explicit_scalar"] = dict(part["_explicit_scalar"])
                 if compile_family != saved_family:
                     cleaned["_compile_family"] = {"style": style, "family": compile_family}
         if id(spec) in seen_parts:
@@ -245,80 +278,6 @@ def _subset(binding, selected_canon, *, include_shell=False):
         if endpoints & selected_canon or (include_shell and endpoints.isdisjoint(bound)):
             relations.append(r)
     return dict(binding, objects=objects, relations=relations)
-
-
-_NUM = r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
-_XYZ = rf"\[{_NUM}, {_NUM}, {_NUM}\]"
-_ERROR_PATTERNS = (
-    r"Floating floor-mounted object (?P<compiler>[A-Za-z][A-Za-z0-9_]*) has min_y=-?\d+\.\d{3} m "
-    rf"\(> -?\d+\.\d{{2}} m\)\. Seat its base flush on y={_NUM}\.",
-    r"Group (?P<a>.+?) has no parts",
-    r"Invalid part in (?P<compiler>[A-Za-z][A-Za-z0-9_]*)(?:: [^\n]+)?",
-    r"Invalid group (?P<compiler>[A-Za-z][A-Za-z0-9_]*): [^\n]+",
-    r"Unsupported anime part op (?:\x27[^\x27\n]*\x27|\"[^\"\n]*\") in (?P<compiler>[A-Za-z][A-Za-z0-9_]*)",
-    r"invalid, nested or repeated group (?P<a>.+?)",
-    r"Missing required fixed bound object ID\(s\): (?P<list>\[.*?\])\. Emit each using its exact uid\.",
-    r"(?P<a>.+?) -> (?P<b>.+?) support (?:no projected contact|gap=-?\d+(?:\.\d+)? m), stable=(?:True|False)\. "
-    r"Center base under child on actual top and clear upper overhangs\.",
-    rf"Locked collision (?P<a>.+?) / (?P<b>.+?) \([^)\n]+\), XYZ overlap bounds {_XYZ} m\. "
-    r"Separate the objects before locking\.",
-    rf"(?P<a>.+?)(?::\d+)? / (?P<b>.+?)(?::\d+)? overlap {_NUM} L, XYZ bounds {_XYZ} m\. Pull flush and seal corners\.",
-    r"(?P<a>.+?) top_y=-?\d+(?:\.\d+)? m\. Use only a flat slab at y=0\. "
-    r"Move raised parts into their owning groups and ground furniture bases\.",
-    r"(?P<a>.+?) tabletop rectangular occupancy \d+(?:\.\d+)?% < 95%\. "
-    r"Replace steps with one continuous rectangular top and cloth\. Rotate the group with yaw\.",
-    r"(?P<a>.+?) must be a flat collider=true fitted carpet\. Recess Floor to -0\.01 m, "
-    r"use one woven slab \[-0\.01, 0\] m inside walls and seat furniture at y=0\.",
-    r"(?P<a>.+?) intersects (?P<b>.+?)\. Trim to wall faces and keep legs above the finished surface\.",
-)
-
-
-def extract_failing_uids(error_text: str, spec: dict, binding: dict) -> list[str]:
-    """Require attribution for every diagnostic, preserving spec then binding order."""
-    raw_to_canon = {g["uid"]: _uid(g) for g in [*spec.get("groups", []), *binding.get("objects", [])]
-                    if isinstance(g, dict) and valid_raw_uid(g.get("uid"))}
-    known_canon = dict.fromkeys(raw_to_canon.values())
-    failing = set()
-    for line in filter(None, map(str.strip, error_text.splitlines())):
-        for pattern in _ERROR_PATTERNS:
-            if match := re.fullmatch(pattern, line):
-                break
-        else:
-            # Older diagnostics may contain the exact raw group label without a detail suffix.
-            prefix, _, raw = line.partition("Invalid part in ")
-            if not prefix and ":" not in raw and raw in raw_to_canon:
-                failing.add(raw_to_canon[raw])
-                continue
-            return []
-        if match.lastgroup == "compiler":
-            uid = match["compiler"]
-            if uid not in known_canon:
-                return []
-            if line.startswith(("Invalid group ", "Invalid part in ")):
-                rest = line[match.start("compiler"):]
-                if any(raw != uid and (rest == raw or rest.startswith(raw + ":")) for raw in raw_to_canon):
-                    return []
-            failing.add(uid)
-            continue
-        if match.lastgroup == "list":
-            try:
-                tokens = ast.literal_eval(match["list"])
-            except (SyntaxError, ValueError):
-                return []
-            if not isinstance(tokens, list) or not tokens:
-                return []
-        else:
-            tokens = match.groups()
-        for token in tokens:
-            if not isinstance(token, str):
-                return []
-            if token in known_canon:
-                failing.add(token)
-            elif token in raw_to_canon:
-                failing.add(raw_to_canon[token])
-            else:
-                return []
-    return [uid for uid in known_canon if uid in failing]
 
 
 _UNSTABLE_SUPPORT = re.compile(
@@ -437,9 +396,16 @@ def merge_repaired_spec(base_spec: dict, patch_spec: dict, *, allowed_uids: Iter
     return result
 
 
+@dataclass
+class ParallelRepair:
+    """Carry the failed scene into the next attempt for per-component support hints."""
+    components: list[tuple[list[str], str]]
+    scene: object
+
+
 def repair_request(prompt, observation, binding, spec, raw_text, error, *, surgical_state, is_world, textured,
-                   compact_anchors_fn, scene=None):
-    """Pair the next prompt with its merge base and scope, or None for full replacement."""
+                   compact_anchors_fn, scene=None, parallel=False):
+    """Pair the next request with its merge base and scope, or None for full replacement."""
     if not is_world and isinstance(spec, dict) and isinstance(spec.get("groups"), list) and spec["groups"]:
         failing = extract_failing_uids(error, spec, binding)
         try:
@@ -447,6 +413,10 @@ def repair_request(prompt, observation, binding, spec, raw_text, error, *, surgi
         except ValueError:
             safe_scope = False
         if failing and safe_scope:
+            if parallel and len(failing) > 1:
+                components = partition_repair_components(error, spec, binding, failing)
+                if len(components) > 1:
+                    return ParallelRepair(components, scene), (spec, frozenset(failing))
             request = build_surgical_repair_prompt(observation, binding, spec, error, failing,
                                                    compact_anchors_fn=compact_anchors_fn, scene=scene)
             return request, (spec, frozenset(failing))
@@ -460,40 +430,86 @@ def repair_request(prompt, observation, binding, spec, raw_text, error, *, surgi
             "\n\nFix the error and return ONLY the complete corrected JSON object."), None
 
 
-def partition_object_batches(binding: dict, *, first_batch_size: int = 3, batch_size: int = 5,
-                             max_batches: int = 5, is_arch_uid_fn=None) -> list[list[str]]:
+def parse_author_response(raw_text, *, style, is_world, surgical_state):
+    """Validate a single response before replacing the current spec."""
+    patch = agent.extract_json(raw_text)
+    if is_world:
+        return patch
+    patch = sanitize_spec_materials(patch, style)
+    if surgical_state:
+        base, allowed = surgical_state
+        return merge_repaired_spec(base, patch, allowed_uids=allowed)
+    return patch
+
+
+def _parallel_map(worker, count, style, usage):
+    """Run with the caller's theme and collect isolated logs in submission order."""
+    theme = current_style_spec(style)
+    logs = [[] if usage is not None else None for _ in range(count)]
+
+    def run(index):
+        with active_theme_pack(theme):
+            return worker(index, logs[index])
+
+    try:
+        with ThreadPoolExecutor(max_workers=min(count, 8)) as pool:
+            # An early exception must not cancel pending requests or lose their usage.
+            futures = [pool.submit(run, index) for index in range(count)]
+            return [future.result() for future in futures]
+    finally:
+        if usage is not None:
+            for log in logs:
+                usage.extend(log)
+
+
+def run_parallel_surgical_repair(observation, binding, spec, components, images, *, style, model, usage,
+                                 runner, compact_anchors_fn, scene=None) -> dict:
+    """Request all patches against the same scene, then enforce each scope independently."""
+    def repair(index, log):
+        uids, error = components[index]
+        prompt = build_surgical_repair_prompt(observation, binding, spec, error, uids,
+                                              compact_anchors_fn=compact_anchors_fn, scene=scene)
+        raw = agent.request(prompt, images, model=model, usage=log, runner=runner)
+        return sanitize_spec_materials(agent.extract_json(raw), style)
+
+    patches = _parallel_map(repair, len(components), style, usage)
+    merged = _clone_value(spec)
+    by_uid = {_uid(g): g for g in merged["groups"]}
+    for (uids, _), patch in zip(components, patches):
+        allowed = frozenset(uids)
+        validated = merge_repaired_spec(spec, patch, allowed_uids=allowed)
+        for group in validated["groups"]:
+            if _uid(group) in allowed:
+                by_uid[_uid(group)] = group
+    merged["groups"] = list(by_uid.values())
+    return merged
+
+
+def binding_roles(binding, is_world):
+    """Validate IDs and key roles by the identifiers used in the compiled scene."""
+    if any(not isinstance(o, dict) or not valid_raw_uid(o.get("uid")) for o in binding["objects"]):
+        raise ValueError("Invalid binding uid")
+    roles = {(o["uid"] if is_world else sanitize_uid(o["uid"])): o["role"] for o in binding["objects"]}
+    if len(roles) != len(binding["objects"]):
+        raise ValueError("Duplicate binding uids")
+    return roles
+
+
+def partition_object_batches(binding: dict, *, first_batch_size: int = 2, batch_size: int = 3,
+                             max_batches: int = 8, is_arch_uid_fn=None) -> list[list[str]]:
     """Cluster by canonical ID, reserving shell components first, and return raw binding IDs."""
     if any(type(n) is not int or n < 1 for n in (first_batch_size, batch_size, max_batches)):
         raise ValueError("Batch sizes and max_batches must be positive integers")
     is_arch = is_arch_uid_fn or _is_arch_uid
     raw_by_uid = {_uid(obj): obj["uid"] for obj in binding["objects"]}
     raw_to_canon = {raw: uid for uid, raw in raw_by_uid.items()}
-    neighbors = {uid: set() for uid in raw_by_uid}
-    if len(neighbors) != len(binding["objects"]):
+    if len(raw_by_uid) != len(binding["objects"]):
         raise ValueError("Duplicate binding uids")
-    for rel in _iter_relations(binding):
-        if rel["kind"] not in ("support", "attach", "contact"):
-            continue
-        a, b = (resolve_endpoint(rel[k], raw_to_canon, neighbors) for k in ("parent", "child"))
-        if a in neighbors and b in neighbors:
-            neighbors[a].add(b)
-            neighbors[b].add(a)
-
+    neighbors = relation_neighbors(binding, raw_by_uid, raw_to_canon)
     batches, remaining = [[]], []
-    seen = set()
     order = {uid: i for i, uid in enumerate(raw_by_uid)}
-    for uid in raw_by_uid:
-        if uid in seen:
-            continue
-        pending, cluster = [uid], []
-        seen.add(uid)
-        while pending:
-            node = pending.pop()
-            cluster.append(node)
-            for other in neighbors[node] - seen:
-                seen.add(other)
-                pending.append(other)
-        cluster.sort(key=order.get)
+    for component in _components(neighbors):
+        cluster = sorted(component, key=order.get)
         if any(map(is_arch, cluster)):
             batches[0].extend(cluster)
         else:
@@ -527,7 +543,7 @@ def _worker_batch_prompt(observation, binding, compact_anchors_fn, grounded_cont
                      '(or on their parent top).')
     return f"""Author only the assigned {style} object groups from the attached keyframes.
 User intent: {binding.get("intent", "")}
-Style guidance: {guidance}
+Style guidance: {guidance}{theme_guidance(style)}
 Mood: {_json(binding.get("mood", {}))}
 Canonical frame (metres, Y-up, floor y=0): {_json(_frame(observation, binding))}
 Use the shell plans only for clearance. Honor all object relations.{grounded_context_fn(observation, binding)}
@@ -564,9 +580,8 @@ def author_anime_parallel(observation, binding, images, *, model, usage, runner,
                           compact_anchors_fn, grounded_context_fn, is_arch_uid_fn, batches=None) -> dict:
     if batches is None:
         batches = partition_object_batches(binding, is_arch_uid_fn=is_arch_uid_fn)
-    logs = [[] if usage is not None else None for _ in batches]
 
-    def author_batch(index):
+    def author_batch(index, log):
         assigned_canon = {sanitize_uid(raw) for raw in batches[index]}
         subset = _subset(binding, assigned_canon, include_shell=index == 0)
         if index == 0:
@@ -578,7 +593,7 @@ def author_anime_parallel(observation, binding, images, *, model, usage, runner,
         if others:
             prompt += f"\nObjects authored separately — keep clear and do NOT emit these uids: {_json(others)}"
         for attempt in range(2):
-            raw = agent.request(prompt, images, model=model, usage=logs[index], runner=runner)
+            raw = agent.request(prompt, images, model=model, usage=log, runner=runner)
             try:
                 spec = agent.extract_json(raw)
                 groups = _validate_groups(spec, strict_parts=True)
@@ -593,13 +608,7 @@ def author_anime_parallel(observation, binding, images, *, model, usage, runner,
                 prompt += (f"\nInvalid response. {exc}. Return strict JSON with complete groups "
                            f"for {sorted(batches[index])}.")
 
-    try:
-        with ThreadPoolExecutor(max_workers=len(batches)) as pool:
-            specs = list(pool.map(author_batch, range(len(batches))))
-    finally:
-        if usage is not None:
-            for log in logs:
-                usage.extend(log)
+    specs = _parallel_map(author_batch, len(batches), binding["style"], usage)
     merged = merge_batch_specs(specs, batches, is_arch_uid_fn)
     _require_coverage(merged["groups"], {_uid(o) for o in binding["objects"]})
     return merged

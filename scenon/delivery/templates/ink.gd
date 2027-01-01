@@ -1,5 +1,6 @@
 extends RefCounted
 # Only transient state belongs to this instance. The loaded world owns no ink resources.
+var config = {}
 var quad: MeshInstance3D
 var viewport: Viewport
 var original_taa: bool
@@ -31,6 +32,8 @@ func attach(camera:Camera3D,profile:Dictionary):
 	quad.position.z=-.2
 	material=ShaderMaterial.new()
 	material.shader=load(profile.contour_shader)
+	if not textured:
+		material.set_shader_parameter("outdoor_horizon",config.has("outdoor_horizon"))
 	material.render_priority=-127
 	quad.material_override=material
 	camera.add_child(quad)

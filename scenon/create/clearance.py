@@ -8,16 +8,16 @@ import numpy as np
 import trimesh as tm
 
 from ..core.collision import intersects
-from ..core.layout import _obstacles, _resting_loads, check as check_relations, settle as settle_layout
+from ..core.layout import _obstacles, _resting_loads, settle as settle_layout
 from ..core.scene import Scene
+from ..core.walk_surfaces import excluded_surface
 from .bind import _dependent_closure, _is_arch_uid
 from .canopy import (
     _component_bounds, _overhead_bounds, _overhead_components, _projected_areas,
     _projected_floor_tops, _projected_overlap_area, _union_polygon_area,
 )
-
-PLAYER_HEIGHT = 1.65
-PLAYER_RADIUS = 0.18
+from .elevation import HeightField, MIN_NORMAL_Y, _is_walkable_surface_uid, walk_masks
+from .walk_snap import PLAYER_HEIGHT as PLAYER_HEIGHT, PLAYER_RADIUS as PLAYER_RADIUS
 
 
 def _settle_targets(scene: Scene, movable: list[str], locked_set: set[str], relations: list[dict],
@@ -42,12 +42,17 @@ def _settle_targets(scene: Scene, movable: list[str], locked_set: set[str], rela
 
 
 def _rigid_attachment(scene: Scene, reference: Scene, edge: dict) -> bool:
-    if not check_relations(scene, [edge], reference)["passed"]:
-        return False
-    # Creation bakes yaw into the vertices, so the relative poses alone can match.
+    # Creation bakes yaw around a bounds center. The authored transforms
+    # retain the true group pivots, including for asymmetric parts.
     parent, child = edge["parent"], edge["child"]
-    delta = scene.instances[parent].mesh_transform @ np.linalg.inv(reference.instances[parent].mesh_transform)
+    delta = scene.instances[parent].transform @ np.linalg.inv(reference.instances[parent].transform)
+    basis = delta[:3, :3]
+    if not np.allclose(basis.T @ basis, np.eye(3), atol=1e-6) or np.linalg.det(basis) <= 0:
+        return False
     for uid in (parent, child):
+        if not np.allclose(delta @ reference.instances[uid].transform,
+                           scene.instances[uid].transform, atol=1e-5, rtol=0):
+            return False
         expected = reference.instances[uid].world_mesh().apply_transform(delta)
         actual = scene.instances[uid].world_mesh()
         if (expected.vertices.shape != actual.vertices.shape
@@ -57,51 +62,94 @@ def _rigid_attachment(scene: Scene, reference: Scene, edge: dict) -> bool:
     return True
 
 
+def _legacy_slab(mesh):
+    """Rank near-zero levels by area so finely tessellated trim cannot lift a slab."""
+    lo, hi = mesh.bounds
+    span_x, span_z = (hi-lo)[::2]
+    if lo[1] > .05 or min(span_x, span_z) < 1.:
+        return None
+    ys = mesh.triangles[:, :, 1]
+    up = mesh.face_normals[:, 1] >= MIN_NORMAL_Y
+    if hi[1] <= .16 and up.any() and (ys[up] >= hi[1]-1e-6).all():
+        return span_x*span_z, float(hi[1]), None
+    slab = up & (np.ptp(ys, axis=1) <= 1e-6) & (ys[:, 0] >= -.05) & (ys[:, 0] <= .16+1e-6)
+    levels, ids = np.unique(ys[slab, 0].round(6), return_inverse=True)
+    areas = np.bincount(ids, weights=mesh.area_faces[slab])
+    area = areas.max(initial=0.)
+    if area < 1. or np.any(np.ptp(mesh.triangles[slab, :, ::2], axis=(0, 1)) < 1.):
+        return None
+    top = float(levels[areas.argmax()])
+    return area, top, _walk_floor_faces(mesh, top)
+
+
 def _floor_geometry(scene: Scene, *, include_visuals: bool = False, named=False):
-    """Separate compiled floor slabs from obstacles for walking and camera placement."""
-    floors, floor_candidates, other_meshes = [], [], []
+    """Keep legacy slab extraction unless a named surface adds walkable levels."""
+    floors, candidates, others = [], [], []
+    explicit = {}
     for uid, inst in scene.instances.items():
         if not inst.collision and not include_visuals:
             continue
         mesh = inst.world_mesh()
-        lo, hi = mesh.bounds
-        span_x, span_z = float(hi[0] - lo[0]), float(hi[2] - lo[2])
-        if not inst.collision or lo[1] > 0.05 or span_x < 1.0 or span_z < 1.0:
-            other_meshes.append((uid, mesh))
+        if not inst.collision or excluded_surface(uid):
+            others.append((uid, mesh))
             continue
-        # Only single-level legacy slabs can use the bounding-box top.
-        ys = mesh.triangles[:, :, 1]
-        upward = mesh.face_normals[:, 1] > .7
-        if hi[1] <= .16 and (ys[upward] >= hi[1] - 1e-6).all():
-            floor_candidates.append((span_x * span_z, float(hi[1]), uid, mesh, None))
+        legacy = _legacy_slab(mesh)
+        tops = mesh.triangles[mesh.face_normals[:, 1] >= MIN_NORMAL_Y] if _is_walkable_surface_uid(uid) else None
+        if legacy:
+            area, top, slab = legacy
+        elif tops is not None and len(tops):
+            area, top, slab = 0., float(tops[:, :, 1].min()), None
+        else:
+            others.append((uid, mesh))
             continue
-        # Rank horizontal levels by area so finely tessellated trim cannot lift the floor.
-        slab = upward & (np.ptp(ys, axis=1) <= 1e-6) & (ys[:, 0] >= -.05) & (ys[:, 0] <= .16 + 1e-6)
-        levels, ids = np.unique(ys[slab, 0].round(6), return_inverse=True)
-        areas = np.bincount(ids, weights=mesh.area_faces[slab])
-        area = areas.max(initial=0.)
-        if area < 1.0 or np.any(np.ptp(mesh.triangles[slab, :, ::2], axis=(0, 1)) < 1.0):
-            other_meshes.append((uid, mesh))
-            continue
-        top = float(levels[areas.argmax()])
-        floor_candidates.append((area, top, uid, mesh, _walk_floor_faces(mesh, top)))
-    # Anchor floor_y to the largest slab so a low platform or rug cannot elevate it.
-    floor_y = max(floor_candidates, key=lambda row: row[0])[1] if floor_candidates else 0.0
-    for _, top, uid, mesh, slab in floor_candidates:
-        if abs(top - floor_y) <= 0.04:
+        if tops is not None and len(tops):
+            explicit[uid] = mesh
+        candidates.append((area, top, uid, mesh, slab))
+
+    # Anchor to the largest slab so a low platform or rug cannot elevate it.
+    floor_y = max(candidates, key=lambda row: row[0])[1] if candidates else 0.
+    # Classify together before choosing the legacy flat-slab path. A curb
+    # must remain trim even if its lower floor belongs to a different UID.
+    surfaces = list(explicit.values())
+    masks = walk_masks(surfaces) if surfaces else []
+    if masks and len(surfaces) == len(candidates) and not any(mask.any() for mask in masks):
+        # Treat a scene with no accepted treads like a wholly steep surface.
+        return [], floor_y, [*others, *explicit.items()]
+    elevated = any(
+        np.any(abs(mesh.triangles[mask, :, 1] - floor_y) > .04)
+        for mesh, mask in zip(surfaces, masks))
+    for _, top, uid, mesh, slab in candidates:
+        if elevated and uid in explicit:
+            floors.append((uid, mesh))  # Retain risers and cliffs for local clipping.
+        elif abs(top-floor_y) <= .04:
             if slab is not None and mesh.bounds[1, 1] > (limit := floor_y + .04):
                 raised = mesh.triangles[:, :, 1].max(1) > limit
                 mesh, trim = mesh.submesh([slab & ~raised, raised], repair=False)
-                other_meshes.append((uid, trim))
-            floors.append((uid, mesh) if named else mesh)
+                others.append((uid, trim))
+            floors.append((uid, mesh))
         else:
-            other_meshes.append((uid, mesh))
-    return floors, floor_y, other_meshes
+            others.append((uid, mesh))
+    return (floors if named else [mesh for _, mesh in floors]), floor_y, others
+
+
+def _height_field(floors, floor_y, *, placement_uids=()):
+    if floors:
+        masks = walk_masks(floors)
+        heights = [mesh.triangles[mask, :, 1] for mesh, mask in zip(floors, masks)]
+        # Preserve small grades on named surfaces without promoting an
+        # anonymous sill or mat extracted by the legacy slab heuristic.
+        named = [y for uid, y in zip(placement_uids, heights) if len(y) and _is_walkable_surface_uid(uid)]
+        # A single level can still carry non-walkable walls or ridges.
+        # Keep its full shell for local clipping and solid containment.
+        if ((named and np.ptp(np.vstack(named)) > 1e-6)
+                or any(mesh.bounds[1, 1] > floor_y + .04 for mesh in floors)
+                or any(np.any(y < floor_y - .04) for y in heights)):
+            return HeightField.from_floors(floors, masks)
 
 
 def _walk_floor_faces(mesh, floor_y):
     """Only upward faces at walk height can support the player or furniture."""
-    return (mesh.face_normals[:, 1] > .5) & (np.abs(mesh.triangles[:, :, 1] - floor_y) <= .04).all(1)
+    return (mesh.face_normals[:, 1] >= MIN_NORMAL_Y) & (np.abs(mesh.triangles[:, :, 1] - floor_y) <= .04).all(1)
 
 
 def _ray_triangle_hits(origin, end, tris):
@@ -132,7 +180,11 @@ def _select_free_orbit_views(scene: Scene, observation: dict) -> tuple[list[dict
     floors, floor_y, obstacles = _floor_geometry(scene, include_visuals=True)
     if not floors:
         raise ValueError("No compiled floor slabs for free-orbit cameras")
+    field = _height_field(floors, floor_y)
+    architecture = [m for uid, m in obstacles if _is_arch_uid(uid)] + (floors if field else [])
     visible = [mesh.triangles for _, mesh in obstacles]
+    if field:
+        visible.extend(mesh.triangles for mesh in floors)
     all_visible_tris = np.concatenate(visible) if visible else np.empty((0, 3, 3))
     lo = np.min([mesh.bounds[0, ::2] for mesh in floors], axis=0)
     hi = np.max([mesh.bounds[1, ::2] for mesh in floors], axis=0)
@@ -140,11 +192,14 @@ def _select_free_orbit_views(scene: Scene, observation: dict) -> tuple[list[dict
     objects = [mesh.bounds.mean(axis=0)[::2] for uid, mesh in obstacles if not _is_arch_uid(uid)]
     target = np.mean(objects, axis=0) if objects else center
 
+    if field:
+        field.reference = float(field.triangles[:, :, 1].max())
+        floor_y = field.at(target, float(np.median(field.triangles[:, :, 1])))
     ceiling = observation.get("ceiling_y")
     if (type(ceiling) not in (int, float) or not math.isfinite(ceiling)
             or ceiling <= floor_y + 0.6):
         ceiling = floor_y + 2.6
-    tops = _projected_floor_tops(floors, floor_y)
+    tops = field.xz if field else _projected_floor_tops(floors, floor_y)
     floor_area = None
 
     # A room-spanning canopy limits the camera even below the panel threshold.
@@ -187,6 +242,33 @@ def _select_free_orbit_views(scene: Scene, observation: dict) -> tuple[list[dict
     height = min(max(floor_y + 1.65, ceiling - 0.45), max_eye_y, ceiling - 0.18)
     if not np.isfinite([*lo, *hi, *default_at, height]).all():
         raise ValueError("Non-finite free-orbit camera geometry")
+
+    outdoor = observation.get("has_ceiling") is False
+    frame_boxes = [(lo, hi)]
+    tall_bounds = None
+    if outdoor:
+        obs_bounds = [mesh.bounds for _, mesh in obstacles if len(mesh.vertices) and np.isfinite(mesh.bounds).all()]
+        if obs_bounds:
+            sub_lo = np.min([b[0, ::2] for b in obs_bounds], axis=0)
+            sub_hi = np.max([b[1, ::2] for b in obs_bounds], axis=0)
+            sub_top = max(float(b[1, 1]) for b in obs_bounds)
+            # Raise outdoor aim height only for tall subjects (> 3m) so their top fits inside a 60-deg vertical FOV.
+            if sub_top - floor_y > 3.0:
+                default_at[1] = min(max(default_at[1], floor_y + 0.40 * (sub_top - floor_y)),
+                                    height - 0.15, ceiling - 0.31)
+                tall_bounds = (sub_lo, sub_hi, sub_top)
+            span = np.maximum(sub_hi - sub_lo, 0.0)
+            # Keep tall subjects inside a 60-degree vertical FOV and place inset=0.18 corners outside the cluster.
+            height_pad = min(max(0.0, (sub_top - height) / 0.32), 7.5)
+            margin = max(3.0, 0.25 * float(np.max(span)), height_pad)
+            half_box = (0.5 * span + margin) / 0.64
+            sub_center = (sub_lo + sub_hi) / 2
+            tight_lo = np.maximum(lo, sub_center - half_box)
+            tight_hi = np.minimum(hi, sub_center + half_box)
+            if np.all(tight_hi - tight_lo >= 1.6) and (
+                np.any(tight_lo > lo + 0.25) or np.any(tight_hi < hi - 0.25)
+            ):
+                frame_boxes = [(tight_lo, tight_hi), (lo, hi)]
 
     def containing_meshes(at, *, architecture_only=False):
         target_box = tm.creation.box([0.001] * 3).apply_translation(at)
@@ -254,8 +336,10 @@ def _select_free_orbit_views(scene: Scene, observation: dict) -> tuple[list[dict
                 return False
         return True
 
-    def corner_view(corner, y, nearby, t_max, clearance, at):
+    def corner_view(corner, level, nearby, t_max, clearance, at, *, check_fov=True):
         for x, z in np.linspace(corner, target, 21, endpoint=False):
+            base = field.at([x, z], floor_y) if field else floor_y
+            y = level + (base-floor_y)
             eye = [float(x), float(y), float(z)]
             if math.dist(eye, at) < 0.8 or min(abs(x - at[0]), abs(z - at[2])) < 1e-6:
                 break
@@ -272,36 +356,81 @@ def _select_free_orbit_views(scene: Scene, observation: dict) -> tuple[list[dict
                 aim = (at + exits.min() * np.subtract(eye, at)).tolist()
                 if math.dist(eye, aim) < 0.8:
                     break
+            if check_fov and tall_bounds is not None:
+                s_lo, s_hi, s_top = tall_bounds
+                fwd = np.subtract(aim, eye, dtype=float)
+                fwd_norm = float(np.linalg.norm(fwd))
+                if fwd_norm > 1e-9:
+                    fwd /= fwd_norm
+                    right = np.cross(fwd, [0.0, 1.0, 0.0])
+                    r_norm = float(np.linalg.norm(right))
+                    if r_norm > 1e-9:
+                        cam_up = np.cross(right / r_norm, fwd)
+                        tan_half = math.tan(math.radians(30.0)) - 1e-4
+                        top_corners = (
+                            (float(s_lo[0]), s_top, float(s_lo[1])),
+                            (float(s_lo[0]), s_top, float(s_hi[1])),
+                            (float(s_hi[0]), s_top, float(s_lo[1])),
+                            (float(s_hi[0]), s_top, float(s_hi[1])),
+                        )
+                        if any((depth := float(np.dot(np.subtract(p, eye), fwd))) <= 1e-6
+                               or float(np.dot(np.subtract(p, eye), cam_up)) >= depth * tan_half
+                               for p in top_corners):
+                            continue
             if not _sightline_clear(eye, aim, all_visible_tris, t_min=0.001, t_max=t_max):
                 continue
             # Relaxation near the target may graze furniture, but must not look through walls.
             if t_max < 0.999 and any(
                 not _sightline_clear(eye, aim, mesh.triangles, t_min=0.001, t_max=0.999)
-                for uid, mesh in obstacles if _is_arch_uid(uid)
+                for mesh in architecture
             ):
                 continue
             # A roof joined to a wall can sit below the eye even when the view misses its edge.
-            vertical = _ray_triangle_hits([x, min(default_at[1], at[1]), z], eye, all_visible_tris)
+            start = base + .04 if field else min(default_at[1], at[1])
+            vertical = _ray_triangle_hits([x, start, z], eye, all_visible_tris)
             if np.any((vertical > 0) & (vertical <= 1)):
                 continue
             # Test triangles and solid containment, even for non-colliding visual meshes.
             camera = tm.creation.box([2 * clearance] * 3).apply_translation(eye)
-            if not any(intersects(camera, mesh) for mesh in nearby):
-                return {"eye": eye, "at": aim, "up": [0, 1, 0], "fov": 60}
+            if any(intersects(camera, mesh) for mesh in nearby):
+                continue
+            if outdoor and clearance >= 0.15:
+                # Reject wall-grazing outdoor overview shots where a foreground obstacle fills the side FOV.
+                dx, dz = aim[0] - x, aim[2] - z
+                horiz = math.hypot(dx, dz)
+                probe = min(2.4, 0.40 * horiz)
+                if probe > 0.35 and horiz > 1e-6:
+                    ux, uz = dx / horiz, dz / horiz
+                    blocked_side = False
+                    for s in (-0.30, 0.30):
+                        rx = ux - s * uz
+                        rz = uz + s * ux
+                        norm = math.hypot(rx, rz)
+                        side_end = [x + probe * rx / norm, y + 0.35 * (aim[1] - y), z + probe * rz / norm]
+                        if not _sightline_clear(eye, side_end, all_visible_tris, t_min=0.001, t_max=0.999):
+                            blocked_side = True
+                            break
+                    if blocked_side:
+                        continue
+            return {"eye": eye, "at": aim, "up": [0, 1, 0], "fov": 60}
         return None
 
     # Near-axis views can look along a divider that passes close to the target.
     insets = (0.18, 0.10, 0.26, 0.05, (0.49, 0.18), (0.18, 0.49))
 
     def corner_pairs(at, heights, clearance, t_max):
-        for y in heights:
-            nearby = [mesh for _, mesh in obstacles
-                      if mesh.bounds[0, 1] - clearance <= y <= mesh.bounds[1, 1] + clearance]
-            for inset in insets:
-                for diagonal in ([1, 1], [1, -1]):
-                    offset = (0.5 - np.asarray(inset)) * (hi - lo) * diagonal
-                    yield [corner_view(corner, y, nearby, t_max, clearance, at)
-                           for corner in (center - offset, center + offset)]
+        fov_modes = (True, False) if (tall_bounds is not None and t_max < 0.999) else (True,)
+        for check_fov in fov_modes:
+            for box_lo, box_hi in frame_boxes:
+                box_center = (box_lo + box_hi) / 2
+                for y in heights:
+                    nearby = (floors if field else []) + [mesh for _, mesh in obstacles
+                              if field or mesh.bounds[0, 1] - clearance <= y <= mesh.bounds[1, 1] + clearance]
+                    for inset in insets:
+                        for diagonal in ([1, 1], [1, -1]):
+                            offset = (0.5 - np.asarray(inset)) * (box_hi - box_lo) * diagonal
+                            yield [corner_view(corner, y, nearby, t_max, clearance, at, check_fov=check_fov)
+                                   for corner in (box_center - offset, box_center + offset)]
 
     def bearing_pair(at, candidates):
         # Different heights on the same XZ ray count as one direction.
@@ -318,7 +447,7 @@ def _select_free_orbit_views(scene: Scene, observation: dict) -> tuple[list[dict
     def collect_views(at, heights, clearance, t_max):
         singles = []
         for views in corner_pairs(at, heights, clearance, t_max):
-            if all(views):
+            if all(views) and bearing_pair(at, views):
                 return views, singles
             singles.extend(view for view in views if view is not None)
         return [], singles

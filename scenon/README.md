@@ -1,6 +1,6 @@
 # Scenon scene pipeline
 
-Scenon 8.7 builds playable, editable Godot worlds from indoor and outdoor captures. Use [`scenon create`](#scenon-create) for video or overlapping photos and a brief, [`scenon restyle`](#scenon-restyle) for a completed checkpoint, or [`scenon deliver`](#scenon-deliver) for a finished scene. Start with [`scenon world`](#generate-a-static-world-from-one-photograph) for a single photo, panorama or saved design.
+Scenon 9.0 builds playable, editable Godot worlds from indoor and outdoor captures. [Create](#scenon-create) from video or photos, [edit](#scenon-edit) or [restyle](#scenon-restyle) a checkpoint, then [compare deliveries](#scenon-showcase). Use [`scenon world`](#generate-a-static-world-from-one-photograph) for a single photo, panorama or saved design.
 
 ## Installation and diagnostics
 
@@ -21,7 +21,7 @@ Give Create a video, a folder of overlapping photos or a [calibrated capture](#p
 scenon create ./walk.mp4 ./studio --intent "Keep the desk fixed and leave a path to the door." --style toon
 ```
 
-Set `--style` to `lowpoly`, `voxel`, `ink`, `toon`, `genshin` or `endfield`. Omit it to infer the style from the brief (textured `genshin` requires explicit `--style genshin`, as prose hints map to `toon`). Create registers the capture, matches the brief to observed objects and uses ceiling detection to distinguish interiors from open-air scenes. For grouped Creation scenes, it can author objects in parallel batches and uses deterministic floor seating to move connected parts together.
+Set `--style` to `lowpoly`, `voxel`, `ink`, `toon`, `genshin` or `endfield`. Omit it to infer a style from the brief. For textured output, specify `--style genshin`, `--style endfield` or a [Theme Pack](#scenon-theme). Create registers the capture, matches the brief to observed objects and uses ceiling detection to distinguish interiors from open-air scenes. For grouped Creation scenes, it can author objects in parallel batches and uses deterministic floor seating to move connected parts together.
 
 Create fits matching assets from each style’s native library. `genshin` harmonizes the colors of its [12 hand-painted GLBs](creation/hero_library/) in OKLab. Legacy `industrial_override` replays also use OKLab harmonization. Native `endfield` uses its [12 industrial PBR GLBs](creation/endfield_hero_library/) directly. Supply a local directory or index with `--hero-library`.
 
@@ -42,9 +42,35 @@ Both textured styles require strict engineering acceptance before [delivery](#sc
 
 Use a new destination. By default, Create runs up to two refinement rounds. The example keeps checkpoints and `create_report.json` in `./.studio.scenon_work/`. Add `--resume` to retry the same input and brief after an interruption or `--skip-deliver` to stop before Godot verification.
 
+Open-air Creation scenes can include a ground extension and distant horizon. For **Alive Worlds**, add `--alive` to Create or Restyle. In Godot, **V** toggles atmosphere and **E** triggers a nearby interaction when available.
+
+## scenon theme
+
+Compile a Theme Pack locally from a prompt, one to four reference images (`--ref`) or both. The built-ins are [`ghibli_meadow`, `cyberpunk` and `medieval_tavern`](style/themes/).
+
+```sh
+scenon theme list
+scenon theme inspect ghibli_meadow
+scenon theme create ./cafe --prompt "Cream plaster, oak and sage" --base-style genshin --preview
+scenon theme inspect ./cafe
+```
+
+Pass the name, pack directory or `style.json` to `--style-spec` on Create, Restyle or Edit. The pack selects its base style. An explicit `--style` must agree. In a Genshin StyleSpec, `"role_materials": {"dining_table": "oak_planks"}` routes eligible procedural parts of `DiningTable` to oak. Valid explicit material IDs take priority. See [StyleSpec](core/style_spec.py) for each base style’s material IDs.
+
+## scenon edit
+
+Give Codex a Creation checkpoint, a new destination and a prompt. The planner receives selected views and scene context. Keep the input checkpoint and save a separate one with `--work-dir` for a follow-up edit.
+
+```sh
+scenon edit ./.studio.scenon_work ./evening_edit --prompt "Add a neon sign above the desk." --style-spec cyberpunk --mood night --work-dir ./evening_work
+scenon edit ./evening_work ./morning_edit --prompt "Remove the sign and add a potted olive." --style-spec ghibli_meadow --mood day
+```
+
+Use `--render` for review frames. With `--skip-deliver`, Edit skips Godot and defaults the new checkpoint to `DEST_work`.
+
 ## scenon restyle
 
-Replay a completed Create work directory deterministically into a new destination outside it. Restyle runs locally without calling Codex and repeats Godot verification.
+Replay a completed Create work directory deterministically into a new destination outside it. By default, Restyle runs locally without calling Codex and repeats Godot verification. Choose `--style` or `--style-spec`.
 
 ```sh
 scenon restyle ./.studio.scenon_work ./evening --style endfield --mood golden --project-artwork
@@ -52,7 +78,7 @@ scenon restyle ./.studio.scenon_work ./evening --style endfield --mood golden --
 
 - **Creation** · Switch among `ink`, `toon`, `genshin` and `endfield` while preserving accepted geometry, locks and routes. Set the initial lighting with `--mood day|golden|night` and press **M** in play to cycle moods.
 - **Hero replay** · Local assets must match bundled IDs and SHA-256 digests. Custom library entries cannot be replayed directly. Restyle checks the pinned SHA-256 digests of each generated asset's request, crop, concept sheet and GLB in `WORK_DIR/hero_cache`. Missing or changed bytes stop replay without contacting a provider. If Create used an external cache, pass the same directory with `scenon restyle WORK_DIR DEST --style endfield --hero-cache DIR`.
-- **Textured Creation** · With a mood selected, `genshin` and `endfield` use a reflection probe during Forward+ playback in rooms with valid interior bounds. Open-air scenes omit it. Use `--project-artwork` (abbreviated `--project`) to project calibrated source imagery onto eligible artwork and rugs. Keep the original capture available.
+- **Textured Creation** · With a mood selected, `genshin` and `endfield` use a reflection probe during Forward+ playback in rooms with valid interior bounds. Open-air scenes omit it. Use `--project-artwork` to project calibrated source imagery onto eligible artwork and rugs. Keep the original capture available.
 - **World** · Native World checkpoints can switch between `lowpoly` and `voxel`. These rebuild the meshes and do not support moods or projection.
 
 ## scenon deliver
@@ -65,6 +91,16 @@ scenon deliver ./playable/Source ./rebuilt --style lowpoly --render
 ```
 
 Delivery publishes only after Godot verifies the configured routes, a trial edit, undo, redo and save/reopen on a fresh extraction of `Game.zip`. These checks run headlessly. Add `--render` for camera previews on a Forward+ display. Open `Review.html` for offline Studio review or `verified.json` for the results. To play or edit, unzip the archive and import `Game/project.godot`. See [delivery settings](../docs/scene_understanding/creation80/DELIVERY.md) to override routes, locks or the trial edit with `--settings`.
+
+For 2.5D terrain, the planner checks slopes, step heights, tread depth and clearance across walk surfaces. Godot checks the final elevation of each segment. See [multi-elevation tests](tests/test_terrain_elevation.py) for ramps, terraces and blocked routes.
+
+## scenon showcase
+
+Combine verified deliveries with rendered `Views/*.png` frames into an offline HTML comparison. Keep the delivery folders alongside the HTML or use `--embed` to inline the PNGs and omit delivery links.
+
+```sh
+scenon showcase ./review.html ./morning ./night --labels Morning Night --embed
+```
 
 ## scenon intent
 
@@ -254,7 +290,7 @@ Without `--gs-from`, Creation uses the original capture. With it, the provider k
 
 | Path | Responsibility |
 | --- | --- |
-| `cli.py` | Dispatch `create`, `restyle`, `deliver`, `world`, `intent`, `ingest` and `doctor` |
+| `cli.py` | Dispatch `create`, `edit`, `restyle`, `theme`, `deliver`, `showcase`, `world`, `intent`, `ingest` and `doctor` |
 | `adapters/video_ingest.py`, `adapters/sfm.py` | Frame selection, COLMAP registration, retries and capture export |
 | `adapters/depth.py`, `adapters/leveling.py` | Stereo and monocular depth, cross-view filtering and gravity alignment |
 | `adapters/hero_providers.py`, `adapters/hero_http.py` | Image-to-3D providers, destination checks, redirects and transport deadlines |

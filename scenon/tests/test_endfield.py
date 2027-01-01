@@ -286,7 +286,7 @@ def test_prompt_lighting_and_policy():
     prompt = _anime_author_prompt(obs, binding)
     assert "painted_wood" not in prompt and "brushed_brass" not in prompt
     assert all(key in prompt for key in TILES)
-    assert prompt.count('"material_id"') == 5
+    assert prompt.count('"material_id"') == 7
     lighting = _sanitize_anime_lighting({}, "endfield")
     for key, value in ENDFIELD_LIGHTING.items():
         assert lighting[key] == value
@@ -452,6 +452,9 @@ def test_revalidate_open_alcove_on_resume_and_final_build(tmp_path, monkeypatch,
     ]))
     if stage == "author":
         write(path, spec)
+        # Simulate an authenticated older draft that predates the slit check.
+        manifest = work / "checkpoint_manifest.json"
+        write(manifest, dict(read(manifest), r0_spec_sha256=sha256(path.read_bytes()).hexdigest()))
         monkeypatch.setattr("scenon.create.pipeline.resolve_asset_plan", Mock(side_effect=AssertionError))
     else:
         # Simulate a bad resolved build after a clean procedural draft. The

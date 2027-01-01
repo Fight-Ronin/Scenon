@@ -1033,7 +1033,7 @@ def test_resume_rejects_stale_calibration(tmp_path, change):
     write(work/"stage2_binding.json", binding)
     calls = runner.state["calls"]
     for intent in (["Room"] if change in ("binding", "anchor") else ["Room", "New intent"]):
-        with pytest.raises(ValueError, match="calibration|frame"):
+        with pytest.raises(ValueError, match="calibration|frame|digest mismatch"):
             create_world(cap, tmp_path/"out", intent, resume=True, **opts)
         assert runner.state["calls"] == calls
         assert read(work/"stage2_binding.json") == binding

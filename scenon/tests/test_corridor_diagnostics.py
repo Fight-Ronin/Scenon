@@ -90,6 +90,15 @@ def test_no_free_floor_excludes_architecture_and_outside_furniture(strict):
     assert check_walk_corridor(scene, [0, -2], [0, 2], {}, strict=strict)["blocking_uids"] == ["Desk"]
 
 
+@pytest.mark.parametrize("strict", [False, True])
+def test_closed_cabinet_interior_reports_owner_even_with_faces_off_floor(strict):
+    scene = _room()
+    _box(scene, "Cabinet", [5, 3, 8], [0, 1.5, 0])
+    result = check_walk_corridor(scene, [0, -2], [0, 2], {}, strict=strict)
+    assert not result["reachable"] and result["route_issue"] == "no_free_walkable_floor"
+    assert result["blocking_uids"] == ["Cabinet"]
+
+
 def test_snap_reports_furniture_just_outside_direct_clearance():
     scene = _room()
     for side, uid in [(-1, "Desk"), (1, "Seat")]:

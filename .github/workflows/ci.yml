@@ -65,7 +65,7 @@ jobs:
           scenon doctor
           scenon doctor --json
           scenon --help
-          for command in create restyle deliver world intent ingest; do
+          for command in create edit restyle theme showcase deliver world intent ingest; do
             scenon "$command" --help
           done
 
@@ -77,12 +77,29 @@ jobs:
           from pathlib import Path
 
           from scenon.core.styles import PROFILES, template_shaders
+          from scenon.core.style_spec import list_builtin_themes, load_style_spec
 
           package = files("scenon")
           assert package.resolve().is_relative_to(Path(sys.prefix).resolve()), package
           assert set(PROFILES) == {"lowpoly", "voxel", "ink", "toon", "genshin", "endfield"}, PROFILES
           for shader in template_shaders():
               assert (package / "delivery" / "templates" / shader).is_file(), shader
+
+          expected_themes = {
+              "cyberpunk": "endfield",
+              "ghibli_meadow": "genshin",
+              "medieval_tavern": "genshin",
+          }
+          assert set(list_builtin_themes()) == set(expected_themes)
+          for name, base in expected_themes.items():
+              theme_path = files("scenon.style") / "themes" / name / "style.json"
+              assert theme_path.is_file(), theme_path
+              spec = load_style_spec(name)
+              assert spec.id == name and spec.base_style == base and len(spec.spec_sha256) == 64
+
+          templates = package / "delivery" / "templates"
+          for name in ("horizon.gd", "atmosphere.gd", "interact.gd", "mood.gd", "walk.gd", "verify.gd"):
+              assert (templates / name).is_file(), name
 
           for lib_name in ("scenon.creation.hero_library", "scenon.creation.endfield_hero_library"):
               library = files(lib_name)
@@ -141,4 +158,15 @@ jobs:
             scenon/tests/test_endfield_delivery.py \
             scenon/tests/test_restyle.py \
             scenon/tests/test_temporal.py \
-            scenon/tests/test_create.py
+            scenon/tests/test_create.py \
+            scenon/tests/test_outdoor_horizon.py \
+            scenon/tests/test_outdoor_stylization.py \
+            scenon/tests/test_organic_geometry.py \
+            scenon/tests/test_edit.py \
+            scenon/tests/test_emissive_lights_and_horizon.py \
+            scenon/tests/test_visual_framing_and_shaders.py \
+            scenon/tests/test_alive_world.py \
+            scenon/tests/test_theme_heroes.py \
+            scenon/tests/test_hero_assets.py \
+            scenon/tests/test_semantic_rules.py \
+            scenon/tests/test_terrain_elevation.py

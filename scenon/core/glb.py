@@ -9,6 +9,9 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
+from .json_io import parse
+from .paths import local_file
+
 
 _COMPONENT_DTYPES = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
 _TYPE_DIMS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT2": 4, "MAT3": 9, "MAT4": 16}
@@ -216,3 +219,20 @@ def srgb_to_linear(srgb):
 def digest(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def geometry_digest(scene_dir, *, native=None):
+    """Hash the primary mesh, metadata and any declared native collision mesh."""
+    if native is None:
+        native = not (scene_dir / "world.json").exists()
+    mesh, metadata = ("Room.glb", "manifest.json") if native else ("world.glb", "world.json")
+    hashes = [digest(local_file(scene_dir, mesh))]
+    data = local_file(scene_dir, metadata).read_bytes()
+    hashes.append(hashlib.sha256(data).hexdigest())
+    if native:
+        rows = parse(data)
+        if not isinstance(rows, dict) or not all(isinstance(row, dict) for row in rows.values()):
+            raise ValueError("Invalid native World manifest")
+        if any(row.get("original_collision") for row in rows.values()):
+            hashes.append(digest(local_file(scene_dir, "Room.collision.glb")))
+    return hashlib.sha256("".join(hashes).encode()).hexdigest()

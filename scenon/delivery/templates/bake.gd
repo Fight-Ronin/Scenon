@@ -68,7 +68,8 @@ func textured(mat, source, item, index, options):
 			mat.set_shader_parameter(key+"_channel",channel)
 	var material = authored[str(item.name)]
 	var glow = material.get("emissiveFactor",[0.,0.,0.])
-	mat.set_shader_parameter("emission_factor", Vector3(glow[0],glow[1],glow[2]))
+	var strength = float(material.get("extensions", {}).get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1.0))
+	mat.set_shader_parameter("emission_factor", Vector3(glow[0],glow[1],glow[2]) * strength)
 	mat.set_shader_parameter("family",family)
 	mat.set_shader_parameter("roughness",source.roughness)
 	mat.set_shader_parameter("metallic",source.metallic)

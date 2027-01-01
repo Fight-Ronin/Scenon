@@ -1,12 +1,13 @@
 """Industrial PBR finishes on periodic, metre-scaled charts."""
 from functools import lru_cache
-import re
 from types import MappingProxyType
 
 import cv2
 import numpy as np
 
 from .color import harmonize_base_color, hex_to_linear_rgb, linear_rgb_to_oklab, oklab_to_linear_rgb
+from .semantic_rules import (AMBER, CYAN, DIFFUSER, ENDFIELD_MATERIAL_RULES, ENDFIELD_ROLE_GROUPS,
+                             automatic_material, emissive_color, tokenize_role)
 
 VERSION = 2
 HARMONIZATION_VERSION = 2
@@ -56,7 +57,7 @@ HERO_MAPS = {
     "foliage": "synthetic_moss",
     "matte": "cast_concrete",
 }
-CYAN, AMBER, DIFFUSER = "52D9E8", "FFB45B", "DCEAF0"
+_tokens = tokenize_role
 _DEFAULT = {row[0]: key for key, row in RECIPES.items()}
 
 
@@ -71,67 +72,14 @@ def resolve(material_id, family, role):
     return _automatic(family, role)
 
 
-@lru_cache(maxsize=512)
-def _tokens(role):
-    """Split CamelCase, acronyms, digits and separators without matching word fragments."""
-    words = re.findall(r"[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Z]?[a-z]+", role)
-    return frozenset(word.lower() for word in words)
-
-
-_CURTAINS = {"curtain", "curtains", "drape", "drapes"}
-_CARPETS = {"carpet", "carpets", "rug", "rugs"}
-_SEATS = {"sofa", "chair", "chairs", "armchair", "seat", "couch", "bench"}
-_PROPS = {"thread", "threads", "spool", "spools", "yarn", "swatch", "swatches", "book", "books",
-          "notions", "jar", "bag", "fabrics", "tray", "prop", "props", "mug", "vase", "pencil", "notebook"}
-_STRUCTURE = {"wall", "walls", "floor", "ground", "ceiling", "roof", "shell", "partition", "deck", "platform"}
-_DETAILS = {"bookcase", "clock", "picture", "pictures", "artwork", "patternedrug"}
-
-
 def _automatic(family, role):
-    if family in ("glass", "unlit", "emissive", "ceramic", "foliage"):
-        return _DEFAULT.get(family)
-    words = _tokens(role)
-    if words & {"handle", "fixture", "rail", "hardware", "pull", "hinge"}:
-        return "brushed_titanium"
-    if family == "matte":
-        if words & {"art", "graphic", "graphics", "poster"}:
-            return None
-        if words & {"plant", "foliage", "moss", "fern"}:
-            return "synthetic_moss"
-        if words & {"ceramic", "sanitary", "basin", "sink", "toilet"}:
-            return "ceramic_panel"
-    if words & (_CARPETS | _CURTAINS | {"cloth", "tablecloth", "tapestry"}):
-        return "carbon_weave"
-    if words & {"floor", "ground", "deck", "platform"} and not words & {"lamp", "light", "fan"}:
-        return "ribbed_deck"
-    if family == "metal" or (family == "matte" and words & {"lamp", "sconce"}):
-        return "brushed_titanium"
-    if family == "leather" or words & {"upholstery", "upholstered", "cushion", "cushions"}:
-        return "technical_polymer"
-    if family == "fabric" and words & _SEATS:
-        return "technical_polymer"
-    if words & {"ceiling", "fireplace", "masonry", "brick", "hearth", "concrete"}:
-        return "cast_concrete"
-    if words & {"wall", "walls", "partition", "cabinet"} and not words & {"clock", "art", "artwork", "lamp", "sconce"}:
-        return "modular_panel"
-    return _DEFAULT.get(family)
+    return automatic_material(ENDFIELD_MATERIAL_RULES, family, role, _DEFAULT)
 
 
 def scalar_color(family, color, uid):
     if family == "glass":
         return "57717e"
-    if family != "emissive":
-        return color
-    words = _tokens(uid)
-    if words & {"window", "floor", "wall", "walls", "ceiling"} and not words & {"lamp", "fixture", "sconce"}:
-        return DIFFUSER
-    if color.upper() in (CYAN, AMBER, DIFFUSER):
-        return color.upper()
-    if words & {"safety", "warning", "amber", "alert", "operation"}:
-        return AMBER
-    if words & {"status", "nav", "navigation", "cyan", "indicator", "strip"}:
-        return CYAN
-    return DIFFUSER
+    return emissive_color(color, uid) if family == "emissive" else color
 
 
 def _prop_color(color, target):
@@ -142,30 +90,31 @@ def _prop_color(color, target):
 
 
 def _effective_color(key, color, words):
+    groups = ENDFIELD_ROLE_GROUPS
     target = hex_to_linear_rgb(PALETTE[key])
     # Wall-mounted graphics and patterned textiles carry pigment in the individual batches.
-    if (RECIPES[key][0] in ("matte", "fabric") and not words & (_STRUCTURE - {"wall"})
-            and (words & _DETAILS or {"patterned", "rug"} <= words)):
+    if (RECIPES[key][0] in ("matte", "fabric") and not words & (groups["structure"] - groups["detail_mounts"])
+            and (words & groups["details"] or any(pair <= words for pair in groups["detail_pairs"]))):
         return _prop_color(color, target)
     if key == "carbon_weave":
-        if "floor" in words or words & _CARPETS:
+        if words & (groups["carpet_surfaces"] | groups["carpets"]):
             return hex_to_linear_rgb("687780")
-        if words & _CURTAINS:
+        if words & groups["curtains"]:
             return hex_to_linear_rgb("435361")
-        if words & {"tablecloth", "worksurface"} or {"table", "cloth"} <= words or {"work", "surface"} <= words:
+        if words & groups["worksurface_single"] or any(pair <= words for pair in groups["worksurface_pairs"]):
             return hex_to_linear_rgb("596968")
-    if words & _STRUCTURE:
+    if words & groups["structure"]:
         return target
-    if words & _PROPS or {"sewing", "box"} <= words:
+    if words & groups["props"] or any(pair <= words for pair in groups["prop_pairs"]):
         return _prop_color(color, target)
     slot = None
     if key == "technical_polymer":
-        if color.upper() in ("AD9270", "B69A75") or "warm" in words:
+        if color.upper() in ("AD9270", "B69A75") or words & groups["warm"]:
             slot = "warm"
-        elif words & (_SEATS | {"upholstery", "cushion"}):
+        elif words & (groups["seats"] | groups["upholstery"]):
             slot = "upholstery"
-    elif key == "anodized_slate" and words & _SEATS:
-        slot = "secondary" if "secondary" in words or color.upper() == "60717B" else "frame"
+    elif key == "anodized_slate" and words & groups["seats"]:
+        slot = "secondary" if words & groups["secondary"] or color.upper() == "60717B" else "frame"
     if slot:
         shade, strength = HERO_TARGETS[slot]
         source = linear_rgb_to_oklab(hex_to_linear_rgb(color))

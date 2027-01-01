@@ -269,8 +269,8 @@ def _fix_winding(mesh):
         mesh.faces = faces
 
 
-def _center_of_mass(mesh, rotation):
-    """Project the uniform-density center of mass onto the contact plane."""
+def center_of_mass_3d(mesh):
+    """Compute the 3D uniform-density center of mass (volume-weighted if closed, else area-weighted)."""
     if not len(mesh.vertices) or not len(mesh.faces) or not np.isfinite(mesh.vertices).all():
         return None
 
@@ -304,16 +304,19 @@ def _center_of_mass(mesh, rotation):
         v_num += vol * center
 
     if all_closed and total_vol > 0.0:
-        com = v_num / total_vol
-    else:
-        # If any shell is open, use the same surface density for all faces.
-        areas = np.asarray(mesh.area_faces, float)
-        total = float(areas.sum())
-        if total > 1e-12:
-            com = (mesh.triangles_center.T @ areas) / total
-        else:
-            com = (mesh.vertices.max(0) + mesh.vertices.min(0)) / 2
-    return com @ rotation[:2].T
+        return v_num / total_vol
+    # If any shell is open, use the same surface density for all faces.
+    areas = np.asarray(mesh.area_faces, float)
+    total = float(areas.sum())
+    if total > 1e-12:
+        return (mesh.triangles_center.T @ areas) / total
+    return (mesh.vertices.max(0) + mesh.vertices.min(0)) / 2
+
+
+def _center_of_mass(mesh, rotation):
+    """Project the uniform-density center of mass onto the contact plane."""
+    com = center_of_mass_3d(mesh)
+    return None if com is None else com @ rotation[:2].T
 
 
 def _surface(a, b, axis, *, patch_out=None, support_out=None):

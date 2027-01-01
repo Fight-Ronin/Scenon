@@ -16,6 +16,7 @@ from PIL import Image
 
 from ..core.collision import collisions
 from ..core.json_io import parse, write
+from ..core.paths import rename_new
 from ..core.styles import MOODS, STYLES, runtime_profile, style_excludes_shader, template_shaders, textured_style
 from .config import prepare
 from .textures import check_manifest, texture_manifest
@@ -43,12 +44,18 @@ def launch(godot, game, script, args, marker, *, render=False, metadata=None):
     return lines[0] if render else parse(lines[0])
 
 
-def _resources(root, *, baked=False, mood=False):
+def _resources(root, *, baked=False, mood=False, horizon=False, atmosphere=False, interact=False):
     """Keep the shipped project and template copy on the same allowlist."""
     top = {"project.godot", "Walk.tscn", "walk.gd", "bake.gd", "verify.gd", "offline.gd", "ink.gd",
            *template_shaders()}
     if mood:
         top.add("mood.gd")
+    if horizon:
+        top.add("horizon.gd")
+    if atmosphere:
+        top.add("atmosphere.gd")
+    if interact:
+        top.add("interact.gd")
     if baked:
         top.update(("Atelier.scn", "world.json"))
     if root.is_symlink():
@@ -69,6 +76,15 @@ def _resources(root, *, baked=False, mood=False):
 
 
 def bake(config, models, godot, scratch, archive):
+    horizon = bool(config.get("outdoor_horizon"))
+    if horizon and not (TEMPLATES / "horizon.gd").is_file():
+        raise FileNotFoundError("outdoor_horizon requires templates/horizon.gd")
+    atmosphere = bool(config.get("atmosphere"))
+    interact = bool(config.get("interactions"))
+    if atmosphere and not (TEMPLATES / "atmosphere.gd").is_file():
+        raise FileNotFoundError("atmosphere requires templates/atmosphere.gd")
+    if interact and not (TEMPLATES / "interact.gd").is_file():
+        raise FileNotFoundError("interactions require templates/interact.gd")
     game = scratch / "Game"
     game.mkdir()
     reference = None
@@ -79,7 +95,8 @@ def bake(config, models, godot, scratch, archive):
                                       for name, row in reference.items()})
         config.pop("texture_manifest")
     runtime = "mood" in config or config.get("reflection_probe", False)
-    for relative, path in _resources(TEMPLATES, mood=runtime):
+    resources = dict(mood=runtime, horizon=horizon, atmosphere=atmosphere, interact=interact)
+    for relative, path in _resources(TEMPLATES, **resources):
         if style_excludes_shader(config["style"], relative.name):
             continue
         target = game / relative
@@ -103,14 +120,16 @@ def bake(config, models, godot, scratch, archive):
     if (stats["groups"], stats["pieces"], stats["triangles"]) != (
             len(config["objects"]), len(config["parts"]), config["triangles"]):
         raise ValueError("Godot bake disagrees with source geometry")
-    _archive(game, archive, mood=runtime)
+    _archive(game, archive, **resources)
     if reference is not None:
         stats["textures"] = reference
     return stats
 
 
-def _archive(game, archive, *, mood=False):
-    files = {f"Game/{relative.as_posix()}": path for relative, path in _resources(game, baked=True, mood=mood)}
+def _archive(game, archive, *, mood=False, horizon=False, atmosphere=False, interact=False):
+    files = {f"Game/{relative.as_posix()}": path
+             for relative, path in _resources(game, baked=True, mood=mood, horizon=horizon,
+                                              atmosphere=atmosphere, interact=interact)}
     with ZipFile(archive, "w", ZIP_DEFLATED) as z:
         for name, path in sorted(files.items()):
             z.write(path, name)
@@ -197,5 +216,5 @@ def deliver(source, destination, style, godot, *, settings=None, render=False):
         report["frames"] = capture(godot, game, config, output / "Views", metadata=report) if render else []
         write(output / "verified.json", report)
         (output / "Review.html").write_text(review(config, report), encoding="utf-8")
-        output.rename(dest)
+        rename_new(output, dest)
     return report

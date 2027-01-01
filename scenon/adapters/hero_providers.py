@@ -184,6 +184,7 @@ def _check_timeout(timeout_s):
 
 class _Transport:
     _cloud = True
+    _auth_header = ("Authorization", "Bearer ")
     default_front = "-Z"
 
     def __init__(self, model_version, token, timeout_s, opener, sleep_fn, monotonic_fn, resolve_fn,
@@ -213,6 +214,16 @@ class _Transport:
             # Handle urllib's redirects exactly like a returned 3xx response.
             return exc
 
+    def _resolve_addresses(self, url, deadline):
+        try:
+            return resolve_url(url, self._resolve, deadline=deadline, now_fn=self._now)
+        except ValueError:
+            # resolve_url already sanitizes lookup failures and unsafe addresses.
+            raise
+        except Exception as exc:
+            error = _safe_http_error(self.provider_id, exc)
+        raise error
+
     def _request(self, url, data=None, *, deadline, content_type="application/json", download=False,
                  loopback_origin=None):
         """Return the body and any loopback permission still valid for a linked download."""
@@ -229,12 +240,10 @@ class _Transport:
             if data is not None:
                 req.add_header("Content-Type", content_type)
             if self._token and not download and not hop:
-                req.add_unredirected_header("Authorization", "Bearer " + self._token)
+                name, prefix = self._auth_header
+                req.add_unredirected_header(name, prefix + self._token)
             if self._resolve is not None:
-                try:
-                    req.addresses = resolve_url(url, self._resolve, deadline=deadline, now_fn=self._now)
-                except TimeoutError:
-                    raise RuntimeError(f"{self.provider_id} timeout") from None
+                req.addresses = self._resolve_addresses(url, deadline)
             try:
                 with self._response(req, remaining_time(deadline, self._now)) as resp:
                     remaining_time(deadline, self._now)
@@ -292,6 +301,7 @@ class TripoHeroProvider(_Transport):
     """Crop-only image reconstruction. The concept step ignores the text brief."""
 
     provider_id = "tripo"
+    supports_brief = False
     default_front = "+X"
 
     def __init__(self, api_key=None, *, model_version="v3.5-20261108",
@@ -325,6 +335,7 @@ class MeshyHeroProvider(_Transport):
     """Crop-only reconstruction without text conditioning. Meshy v1 EOL is scheduled for 2027-03-15."""
 
     provider_id = "meshy"
+    supports_brief = False
 
     def __init__(self, api_key=None, *, model_version="meshy-7.5",
                  base_url="https://api.meshy.ai/openapi/v1", timeout_s=300.0, poll_interval_s=2.0,
@@ -366,6 +377,7 @@ class HttpHeroProvider(_Transport):
         self.concept_url = None
         if concept_url is not None:
             self.concept_url = _validate_url(concept_url, https=bool(auth_env), loopback_origin=self._concept_origin)
+        self.supports_brief = bool(self.concept_url)
         super().__init__(model_version, _token(auth_env) if auth_env else None, timeout_s,
                          opener, sleep_fn, monotonic_fn, resolve_fn)
 
@@ -400,6 +412,7 @@ class HttpHeroProvider(_Transport):
 class CommandHeroProvider:
     """Run a local generator. The most recent concept supplies the brief for the CLI."""
     provider_id = "command"
+    supports_brief = True
     default_front = "-Z"
 
     def __init__(self, argv: Sequence[str], *, model_version="cli-1", timeout_s=300.0):
@@ -421,14 +434,17 @@ class CommandHeroProvider:
         return png
 
     def image_to_3d(self, sheet_png: bytes, *, seed: int) -> bytes:
+        return self._run_image_to_3d(sheet_png, seed=seed, brief=self._brief)
+
+    def _run_image_to_3d(self, sheet_png: bytes, *, seed: int, brief: str) -> bytes:
         with TemporaryDirectory() as folder:
             src, dst = Path(folder) / "input.png", Path(folder) / "output.glb"
             src.write_bytes(_normalize_png(sheet_png))
-            values = dict(input_png=str(src), output_glb=str(dst), brief=self._brief, seed=str(int(seed)))
+            values = dict(input_png=str(src), output_glb=str(dst), brief=brief, seed=str(int(seed)))
             cmd = [re.sub(r"{(input_png|output_glb|brief|seed)}", lambda m: values[m[1]], arg)
                    for arg in self.argv]
             env = dict(os.environ, SCENON_HERO_INPUT=str(src), SCENON_HERO_OUTPUT=str(dst),
-                       SCENON_HERO_BRIEF=self._brief, SCENON_HERO_SEED=values["seed"])
+                       SCENON_HERO_BRIEF=brief, SCENON_HERO_SEED=values["seed"])
             try:
                 result = subprocess.run(cmd, shell=False, timeout=self.timeout_s, env=env,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -450,23 +466,60 @@ class CommandHeroProvider:
                 raise RuntimeError("command output unavailable") from None
 
 
+class ComposedHeroProvider:
+    """Use a separate concept stage and only the mesh stage of a hero adapter."""
+
+    def __init__(self, concept_provider, mesh_provider):
+        if not callable(getattr(concept_provider, "concept", None)):
+            raise ValueError("concept_provider requires a callable concept method")
+        self.concept_provider = concept_provider
+        self.mesh_provider = mesh_provider
+        self.supports_brief = getattr(concept_provider, "supports_brief", True) is not False
+        self.provider_id = f"{concept_provider.provider_id}+{mesh_provider.provider_id}"
+        self.model_version = f"{concept_provider.model_version}+{mesh_provider.model_version}"
+        self.default_front = getattr(mesh_provider, "default_front", "-Z")
+        self._min_edge = 32 if mesh_provider.provider_id == "meshy" else 1
+
+    def config_fingerprint(self) -> dict:
+        def stage(provider):
+            fingerprint = getattr(provider, "config_fingerprint", None)
+            return {"provider": provider.provider_id, "model": provider.model_version,
+                    "config": fingerprint() if callable(fingerprint) else {}}
+
+        return {"concept": stage(self.concept_provider), "mesh": stage(self.mesh_provider)}
+
+    def concept(self, crop_png: bytes, *, brief: str, seed: int) -> bytes:
+        sheet = self.concept_provider.concept(crop_png, brief=brief, seed=seed)
+        return _normalize_png(sheet, min_edge=self._min_edge)
+
+    def image_to_3d(self, sheet_png: bytes, *, seed: int) -> bytes:
+        mesh = self.mesh_provider
+        if isinstance(mesh, CommandHeroProvider):
+            return mesh._run_image_to_3d(sheet_png, seed=seed, brief="")
+        return mesh.image_to_3d(sheet_png, seed=seed)
+
+
 def build_hero_provider(name: str | None, *, endpoint: str | None = None,
                         command: str | Sequence[str] | None = None,
-                        model_version: str | None = None) -> object | None:
+                        model_version: str | None = None, concept_provider=None) -> object | None:
     options = {} if model_version is None else {"model_version": model_version}
     if name in (None, "", "none"):
+        if concept_provider is not None:
+            raise ValueError("concept_provider requires a hero provider")
         return None
     if name == "tripo":
-        return TripoHeroProvider(**options)
-    if name == "meshy":
-        return MeshyHeroProvider(**options)
-    if name == "http":
-        return HttpHeroProvider(endpoint or _token(_ENV[name]), **options)
-    if name == "command":
+        mesh = TripoHeroProvider(**options)
+    elif name == "meshy":
+        mesh = MeshyHeroProvider(**options)
+    elif name == "http":
+        mesh = HttpHeroProvider(endpoint or _token(_ENV[name]), **options)
+    elif name == "command":
         if command is None:
             command = _token(_ENV[name])
-        return CommandHeroProvider(shlex.split(command) if isinstance(command, str) else command, **options)
-    raise ValueError("Unknown hero provider")
+        mesh = CommandHeroProvider(shlex.split(command) if isinstance(command, str) else command, **options)
+    else:
+        raise ValueError("Unknown hero provider")
+    return mesh if concept_provider is None else ComposedHeroProvider(concept_provider, mesh)
 
 
 def provider_availability() -> dict[str, bool]:

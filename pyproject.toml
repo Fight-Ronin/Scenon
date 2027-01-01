@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scenon"
-version = "8.7.0"
-description = "Turn videos or photos into playable, editable Godot worlds across six visual styles."
+version = "9.0.0"
+description = "Author editable Low Poly and Voxel worlds and verify scenes against calibrated views."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -46,6 +46,7 @@ include = ["scenon", "scenon.intent", "scenon.world", "scenon.world.blender",
            "scenon.create", "scenon.delivery", "scenon.adapters", "scenon.core", "scenon.style"]
 
 [tool.setuptools.package-data]
+"scenon.style" = ["themes/*/*.json"]
 "scenon.creation.hero_library" = ["*.glb", "index.json"]
 "scenon.creation.endfield_hero_library" = ["*.glb", "index.json"]
 "scenon.delivery" = ["templates/*.gd", "templates/*.gdshader", "templates/Walk.tscn", "templates/project.godot"]

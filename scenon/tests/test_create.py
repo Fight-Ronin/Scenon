@@ -4,7 +4,7 @@ import math
 import os
 from pathlib import Path
 from time import perf_counter
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 import cv2
@@ -2105,7 +2105,9 @@ def test_resume_legacy_observation_rebuilds_in_new_frame(tmp_path, reuse_binding
     old_obs = observe_capture(cap, work)
     old_obs["t_canon"][0][3] += 0.5
     write(obs_path, old_obs)
-    create_world(cap, tmp_path / "out", "A room", runner=_stub_runner("toon"), **options)
+    # Reproduce an actual pre-manifest writer. A sealed observation must never be downgraded.
+    with patch("scenon.create.pipeline.save_manifest"):
+        create_world(cap, tmp_path / "out", "A room", runner=_stub_runner("toon"), **options)
     old_binding = read(bind_path)
     old_meta = read(meta_path)
     old_record = read(record_path)
@@ -2650,3 +2652,211 @@ def test_genshin_recessed_bookcase_wall_requires_sealed_return():
         validate_genshin_geometry(scene, binding)
     scene.add_world("WallEast", None, np.eye(4), box([5.152, 0, -1.476], [5.292, 1.85, -1.336]), {})
     validate_genshin_geometry(scene, binding)
+
+
+@pytest.mark.parametrize("tamper", ["binding", "observation", "missing_manifest"])
+def test_resume_validates_completed_checkpoint_before_authoring(tmp_path, tamper):
+    cap = _make_synthetic_capture(tmp_path / "cap")
+    work = tmp_path / "work"
+    opts = dict(style="toon", work_dir=work, skip_deliver=True, refine_rounds=0)
+    create_world(cap, tmp_path / "out", "Room", runner=_stub_runner("toon"), **opts)
+    if tamper == "missing_manifest":
+        (work / "checkpoint_manifest.json").unlink()
+        (work / "create_report.json").unlink()
+    else:
+        path = work / ("stage2_binding.json" if tamper == "binding" else "stage1_observation.json")
+        write(path, dict(read(path), edited=True))
+    runner = _stub_runner("toon")
+    with patch("scenon.create.pipeline.author_and_compile") as author:
+        with pytest.raises(ValueError, match="digest mismatch|Missing checkpoint manifest"):
+            create_world(cap, tmp_path / "out", "Room", runner=runner, resume=True, **opts)
+        author.assert_not_called()
+    assert runner.state["calls"] == 0
+
+
+@pytest.mark.parametrize("style", ["toon", "genshin"])
+def test_resume_authenticates_round_zero_before_compiling(tmp_path, style):
+    from hashlib import sha256
+
+    cap, work = _make_synthetic_capture(tmp_path / "cap"), tmp_path / "work"
+    opts = dict(style=style, work_dir=work, skip_deliver=True, refine_rounds=1, runner=_stub_runner("toon"))
+    create_world(cap, tmp_path / "out", "Room", **opts)
+    recipe = work / "rounds/r0/spec.json"
+    assert read(work / "checkpoint_manifest.json")["r0_spec_sha256"] == sha256(recipe.read_bytes()).hexdigest()
+    draft = read(recipe)
+    draft["groups"][2]["at"][0] += .25
+    write(recipe, draft)
+    with patch("scenon.create.pipeline.compile_spec") as compile_draft:
+        with pytest.raises(ValueError, match="r0_spec_sha256 digest mismatch"):
+            create_world(cap, tmp_path / "out", "Room", resume=True, **opts)
+        compile_draft.assert_not_called()
+
+
+def test_zero_round_resume_preserves_refined_checkpoint_even_if_sealing_fails(tmp_path):
+    from scenon.core.glb import geometry_digest
+    from scenon.create.edit_io import checkpoint_inputs
+
+    cap, work = _make_synthetic_capture(tmp_path / "cap"), tmp_path / "work"
+    stub = _stub_runner("toon")
+
+    def overlapping_draft(*args):
+        doc = json.loads(stub(*args))
+        if "groups" in doc:
+            # Overlap the locked lamp so deterministic settlement changes the accepted pose.
+            doc["groups"][2]["at"] = [-1.17, 0, -1.3]
+        return json.dumps(doc)
+
+    opts = dict(style="toon", work_dir=work, skip_deliver=True)
+    first = create_world(cap, tmp_path / "out", "Room", runner=overlapping_draft, refine_rounds=1, **opts)
+    accepted = checkpoint_inputs(work)
+    assert first["refinement"]["accepted_edits"]
+    assert accepted.spec != read(work / "rounds/r0/spec.json")
+    opts.update(resume=True, refine_rounds=0, runner=lambda *args: pytest.fail("Expected cached resume"))
+    with patch("scenon.create.pipeline.save_manifest", side_effect=OSError("failed to seal")):
+        with pytest.raises(OSError, match="failed to seal"):
+            create_world(cap, tmp_path / "out", "Room", **opts)
+    assert checkpoint_inputs(work) == accepted
+    resumed = create_world(cap, tmp_path / "out", "Room", **opts)
+    current = checkpoint_inputs(work)
+    assert current.spec == accepted.spec
+    assert geometry_digest(Path(resumed["scene_dir"])) == accepted.manifest["geometry_sha256"]
+    assert current.manifest == accepted.manifest
+
+
+def test_view_swap_after_verification_cannot_be_sealed(tmp_path, monkeypatch):
+    from scenon.create import frame
+
+    cap, work = _make_synthetic_capture(tmp_path / "cap"), tmp_path / "work"
+
+    def swap(*args, **kwargs):
+        result = frame.verified_views(*args, **kwargs)
+        Path(args[0]["key_views"][0]["image"]).write_bytes(b"replacement")
+        return result
+
+    monkeypatch.setattr("scenon.create.pipeline.verified_views", swap)
+    with pytest.raises(ValueError, match="view digest mismatch"):
+        create_world(cap, tmp_path / "out", "Room", style="toon", work_dir=work,
+                     skip_deliver=True, refine_rounds=0, runner=_stub_runner("toon"))
+    assert not (work / "checkpoint_manifest.json").exists()
+
+
+def test_create_publishes_only_after_manifest_finalization(tmp_path, monkeypatch):
+    cap = _make_synthetic_capture(tmp_path / "cap")
+    dest, work = tmp_path / "dest", tmp_path / "work"
+
+    def deliver_draft(scene, staged, *args, **kwargs):
+        assert staged != dest and not dest.exists()
+        staged.mkdir()
+        (staged / "Review.html").touch()
+        return {}
+
+    monkeypatch.setattr("scenon.create.pipeline.deliver", deliver_draft)
+    with patch("scenon.create.pipeline.save_manifest", side_effect=OSError("manifest failed")) as save:
+        with pytest.raises(OSError, match="manifest failed"):
+            create_world(cap, dest, "Room", style="toon", godot="unused", work_dir=work,
+                         runner=_stub_runner("toon"), refine_rounds=0)
+        save.assert_called_once()
+    assert not dest.exists() and not list(tmp_path.glob("scenon-edit-*"))
+    assert read(work / "create_report.json")["failed_stage"] == "checkpoint"
+
+
+def test_untextured_checkpoint_ignores_stale_asset_plan(tmp_path):
+    from scenon.create.edit import edit_world
+
+    cap = _make_synthetic_capture(tmp_path / "cap")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "asset_plan.json").write_text("stale and unreadable")
+    opts = dict(style="toon", runner=_stub_runner("toon"), work_dir=work, skip_deliver=True, refine_rounds=0)
+    for resume in (False, True):
+        create_world(cap, tmp_path / "unused", "Room", resume=resume, **opts)
+        assert read(work / "checkpoint_manifest.json")["asset_plan_sha256"] is None
+    replay = edit_world(work, tmp_path / "dest", "Keep", runner=lambda *args: '{"edits":[]}', skip_deliver=True)
+    assert replay["status"] == "ok" and not (Path(replay["out_work"]) / "asset_plan.json").exists()
+
+
+def test_fresh_zero_round_ignores_stale_round_zero(tmp_path):
+    from scenon.create.edit_io import checkpoint_inputs
+
+    cap, work = _make_synthetic_capture(tmp_path / "cap"), tmp_path / "work"
+    opts = dict(style="toon", work_dir=work, runner=_stub_runner("toon"), skip_deliver=True)
+    create_world(cap, tmp_path / "out", "Room", refine_rounds=1, **opts)
+    stale = work / "rounds/r0/spec.json"
+    stale.write_bytes(b"invalid old recipe")
+    for resume in (False, True):
+        create_world(cap, tmp_path / "out", "Room", refine_rounds=0, resume=resume, **opts)
+        assert checkpoint_inputs(work).manifest["r0_spec_sha256"] is None
+    create_world(cap, tmp_path / "out", "Room", refine_rounds=1, resume=True, **opts)
+    assert checkpoint_inputs(work).manifest["r0_spec_sha256"]
+
+
+@pytest.mark.parametrize(("failure", "legacy"), [
+    ("create_report.json", False), ("checkpoint_manifest.json", False), ("create_report.json", True),
+])
+def test_resume_finalization_restores_prior_checkpoint(tmp_path, monkeypatch, failure, legacy):
+    from scenon.create import edit_io, pipeline
+
+    cap, work = _make_synthetic_capture(tmp_path / "cap"), tmp_path / "work"
+    opts = dict(style="toon", work_dir=work, runner=_stub_runner("toon"), skip_deliver=True, refine_rounds=0)
+    if legacy:
+        with patch.object(pipeline, "save_manifest"):
+            create_world(cap, tmp_path / "out", "Room", **opts)
+    else:
+        create_world(cap, tmp_path / "out", "Room", **opts)
+    prior = edit_io.checkpoint_inputs(work)
+    names = ("create_report.json", "checkpoint_manifest.json", "stage1_observation.json")
+    original = {work / name: (work / name).read_bytes() for name in names if (work / name).exists()}
+    assert prior.manifest is None if legacy else prior.manifest["alive"] is False
+
+    def fail_write(path, doc):
+        write(path, doc)
+        if path.name == failure:
+            assert doc["alive"] and doc["manifest_version"] == 1
+            raise OSError("report write failed")
+
+    atomic = edit_io._atomic
+
+    def fail_manifest(path, data):
+        if path.name == failure == "checkpoint_manifest.json" and json.loads(data)["alive"]:
+            raise OSError("manifest write failed")
+        atomic(path, data)
+
+    monkeypatch.setattr(pipeline, "write", fail_write)
+    monkeypatch.setattr(edit_io, "_atomic", fail_manifest)
+    with pytest.raises(OSError, match="write failed"):
+        create_world(cap, tmp_path / "out", "Room", resume=True, alive=True, **opts)
+    assert {path: path.read_bytes() for path in original} == original
+    assert edit_io.checkpoint_inputs(work, resume=not legacy) == prior
+
+
+@pytest.mark.parametrize("failure", ["compile", "acceptance", "seal"])
+def test_textured_resume_stages_plan_until_accepted(tmp_path, monkeypatch, failure):
+    from scenon.create import assets, edit_io, pipeline, restyle
+
+    cap, work = _make_synthetic_capture(tmp_path / "cap"), tmp_path / "work"
+    opts = dict(style="genshin", work_dir=work, runner=_stub_runner("toon"), skip_deliver=True, refine_rounds=0)
+    create_world(cap, tmp_path / "out", "Room", **opts)
+    prior = edit_io.checkpoint_inputs(work)
+    plan, manifest = work / "asset_plan.json", work / "checkpoint_manifest.json"
+    original = plan.read_bytes(), manifest.read_bytes()
+    audit, compile_spec = assets._audit, pipeline.compile_spec
+    monkeypatch.setattr(assets, "_audit", lambda diag: dict(audit(diag), candidate=True))
+
+    def fail_candidate(*args, asset_plan, **kwargs):
+        if asset_plan.data.get("accepted", {}).get("candidate"):
+            assert asset_plan.document != original[0]
+            assert plan.read_bytes() == original[0]
+            if failure == "compile":
+                raise RuntimeError("candidate compile failed")
+        return compile_spec(*args, asset_plan=asset_plan, **kwargs)
+
+    monkeypatch.setattr(pipeline, "compile_spec", fail_candidate)
+    if failure == "acceptance":
+        monkeypatch.setattr(pipeline, "engineering_acceptance", Mock(side_effect=RuntimeError("candidate acceptance failed")))
+    if failure == "seal":
+        monkeypatch.setattr(pipeline, "save_manifest", Mock(side_effect=RuntimeError("candidate seal failed")))
+    with pytest.raises(RuntimeError, match=f"candidate {failure} failed"):
+        create_world(cap, tmp_path / "out", "Room", resume=True, **opts)
+    assert (plan.read_bytes(), manifest.read_bytes()) == original
+    assert edit_io.checkpoint_inputs(work, resume=True) == prior
+    assert restyle._checkpoint(work, "genshin", None)[3] == prior.plan

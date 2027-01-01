@@ -5,7 +5,6 @@ export. A GLB parent is the smallest movable object. Children are materials.
 """
 from collections import defaultdict
 from contextlib import contextmanager
-from functools import lru_cache
 import hashlib
 from io import BytesIO
 import json
@@ -18,9 +17,21 @@ from PIL import Image
 
 from ..core.glb import append_array, append_bytes, array, load_glb, save_glb, srgb_to_linear
 from ..core.scene import Scene, merge_geometry
+from ..core.terrain import check_precision, map_painted_terrain, terrain_uv, validate_transform
 from ..style.color import harmonize_png, linear_albedo_mean
 from ..style.packs import MaterialPack, get_pack, pack_profile
+from . import organic
+from .uv_charts import _arc_uv, _check_uv_chart_budget, _planar, _tangents
 from .hero import placed_surfaces
+from .primitive_meshes import (
+    _terrain as _terrain,
+    _topology as _topology,
+    _ring as _ring,
+    _loft as _loft,
+    _vec as _vec,
+    _unit as _unit,
+    _tube as _tube,
+)
 
 # Preserve the original construction module's material exports.
 from ..style.color import harmonize_base_color
@@ -33,52 +44,20 @@ def industrial_profile():
 
 
 FAMILIES = frozenset("matte wood fabric metal ceramic foliage glass emissive leather unlit".split())
-
-@lru_cache(maxsize=128)
-def _topology(n, layers):
-    # Rings wind clockwise from the top. Profile may return down the inside
-    # of a vessel, with both end caps inside their respective convex rings.
-    faces = []
-    for i in range(n):
-        j = (i + 1) % n
-        for k in range(layers - 1):
-            a, b = k*n+i, k*n+j
-            faces.extend(((a, a+n, b+n), (a, b+n, b)))
-        a = n*(layers - 1)
-        faces.extend(((a+n, i, j), (a+n+1, a+j, a+i)))
-    return np.array(faces)
+# In memory only. A resolved scalar must bypass the pack's automatic family fallback.
+SCALAR_FINISH = object()
 
 
-@lru_cache(maxsize=64)
-def _ring(radius):
-    if radius == 1:
-        a = np.arange(24)*np.pi/12
-        return np.column_stack((np.cos(a), np.sin(a)))
-    a = np.linspace(0, np.pi/2, 4)
-    q = 1-radius + radius*np.column_stack((np.cos(a), np.sin(a)))
-    x, z = q.T
-    return np.concatenate([q, np.c_[-z,x], -q, np.c_[z,-x]])
+def is_explicit_scalar(part, style):
+    """Only Genshin leather has an explicit recipe counterpart in the other pack."""
+    return (style == "genshin" and part.get("family") == "leather" and "material_id" not in part
+            and part.get("_explicit_scalar") == dict(style=style, family="leather"))
 
 
-def _loft(center, dims, profile, radius, axis, shift):
-    # Each (height, width, depth) section is relative to the local box.
-    # shift is a lateral displacement from bottom to top, e.g. splayed legs.
-    x, y, z = center
-    w, h, d = dims
-    r = _ring(radius)
-    p = np.asarray(profile)
-    t = p[:, 0, None] - .5
-    a = p[:, 1, None] * r[:, 0] * .5
-    b = p[:, 2, None] * r[:, 1] * .5
-    v = np.empty((len(p),len(r),3))
-    if axis == 'z':
-        v[:,:,0], v[:,:,1], v[:,:,2] = x+w*a, y-h*b, z+d*t
-    elif axis == 'x':
-        v[:,:,0], v[:,:,1], v[:,:,2] = x+w*t, y-h*a, z+d*b
-    else:
-        v[:,:,0], v[:,:,1], v[:,:,2] = x+w*a+shift[0]*t, y+h*t, z+d*b+shift[1]*t
-    verts = np.vstack((v.reshape(-1,3), v[0].mean(0), v[-1].mean(0)))
-    return tm.Trimesh(verts, _topology(len(r),len(p)).copy(), process=False)
+def part_family(part):
+    default = {"canopy": "foliage", "branch": "wood"}.get(str(part.get("op")).lower(), "matte")
+    family = str(part.get("family", default)).lower()
+    return family if family in FAMILIES else "matte"
 
 
 def normals(mesh):
@@ -92,12 +71,25 @@ def normals(mesh):
     return np.where(good[:,None],soft,face)
 
 
+def _corner_normals(mesh, imported=False):
+    if "corner_normals" in mesh.metadata:
+        return mesh.metadata["corner_normals"]
+    if imported or mesh.metadata.get("custom_normals"):
+        return mesh.vertex_normals[mesh.faces.ravel()]
+    return normals(mesh)
 
 
-def _paint(mesh,color,flat):
-    mesh=mesh.copy()
-    normal=normals(mesh)
+def _paint(meshes, color, flat, center):
+    # Preserve custom corners and isolate organics within a shared colour batch.
+    mesh = merge_geometry(meshes)
+    custom = any(m.metadata.get("custom_normals") for m in meshes)
+    normal = np.vstack([_corner_normals(m) for m in meshes]) if custom else normals(mesh)
     mesh.unmerge_vertices()
+    mesh.apply_translation(-center)
+    organic_parts = [m.metadata.get("organic", False) for m in meshes]
+    if any(organic_parts):
+        mask = np.repeat(organic_parts, [m.faces.size for m in meshes])
+        normal[mask] = organic.finalize_normals(mesh.vertices[mask], normal[mask])
     rgb=np.array(list(bytes.fromhex(color)))/255.
     # Cool foot, warm crest and small value shift across bevels. Local paint
     # travels with the part. No room light or source-camera colors baked in.
@@ -113,74 +105,32 @@ def _paint(mesh,color,flat):
     return mesh
 
 
-def _vec(v, positive=False):
-    a = np.array(v, float)
-    if a.shape != (3,) or not np.isfinite(a).all() or (positive and min(a) <= 0):
-        raise ValueError(f"invalid vector {v}")
-    return a
-
-
-def _unit(v):
-    length = np.linalg.norm(v)
-    if length < 1e-10:
-        raise ValueError("coincident or reversing segments")
-    return v / length
-
-
-def _tube(path, r, n, corners):
-    """Sweep a polygon perpendicular to the tangent, transporting its frame."""
-    q = np.array([_vec(p) for p in path])
-    if len(q) < 2 or n < 3 or r <= 0 or corners < 0:
-        raise ValueError("invalid sweep")
-    spine = [q[0]]
-    for a, b, c in zip(q, q[1:], q[2:]):
-        if corners == 0:
-            spine.append(b)
-            continue
-        u, v = a-b, c-b
-        h = min(corners, .49*np.linalg.norm(u), .49*np.linalg.norm(v))
-        spine.extend(b+h*(_unit(u)*(1-t)**2+_unit(v)*t*t) for t in np.linspace(0, 1, 6))
-    spine.append(q[-1])
-    dirs = [_unit(s) for s in np.diff(spine, axis=0)]
-    x = np.eye(3)[np.argmin(abs(dirs[0]))]
-    t = np.arange(n)[:, None]*(2*np.pi/n)
-    rings, faces = [], []
-    for k, p in enumerate(spine):
-        z = _unit(dirs[max(0, k-1)] + dirs[min(k, len(dirs)-1)])
-        y = _unit(np.cross(z, x))
-        x = np.cross(y, z)
-        rings.append(p+r*(np.cos(t)*x+np.sin(t)*y))
-        if k:
-            for j in range(n):
-                a, b = (k-1)*n+j, (k-1)*n+(j+1)%n
-                faces.extend(((a,b,b+n), (a,b+n,a+n)))
-    last = n*(len(rings)-1)
-    for j in range(1, n-1):
-        faces.extend(((0,j+1,j), (last,last+j,last+j+1)))
-    return tm.Trimesh(np.vstack(rings), faces, process=False)
-
-
 class World:
     """Build independent groups. Euler angles use radians in X,Y,Z order."""
 
     def __init__(self, style=None):
         self.style = style
         self._charts = {}
+        self._branch_budget = organic.MAX_SCENE_BRANCH_TRIANGLES
         self.objects = {}
         self._pieces = {}
         self._matrix = np.eye(4)
+        self._frames = []
         self._active = None
 
     @contextmanager
     def local(self, at=(0,0,0), rotate=(0,0,0), scale=(1,1,1)):
         previous = self._matrix
-        t = tm.transformations.euler_matrix(*_vec(rotate))
+        angles = _vec(rotate)
+        t = tm.transformations.euler_matrix(*angles)
         t[:3, :3] *= _vec(scale, True)
         t[:3, 3] = _vec(at)
         self._matrix = previous @ t
+        self._frames.append((t[:3, 3], angles))
         try:
             yield
         finally:
+            self._frames.pop()
             self._matrix = previous
 
     @contextmanager
@@ -221,9 +171,19 @@ class World:
         m = mesh.copy().apply_transform(self._matrix)
         # Imported TextureVisuals use bottom-left UVs. uv1 follows the same convention.
         uv = getattr(mesh.visual, "uv", None)
-        if uv is not None:
+        if mesh.metadata.get("terrain"):
+            for at, angles in self._frames:
+                validate_transform(at.tolist(), np.degrees(angles).tolist())
+            check_precision(m.triangles)
+            m.visual.uv = m.vertices[:, ::2]
+            uv = None  # Project corners in world space after every group transform.
+        if uv is not None or mesh.metadata.get("custom_normals"):
             # Transform the original chart normals by the inverse transpose for nonuniform scale.
             m.vertex_normals = tm.unitize(mesh.vertex_normals @ np.linalg.inv(self._matrix[:3, :3]))
+        if mesh.metadata.get("custom_normals"):
+            m.metadata["corner_normals"] = organic.safe_normals(m, m.vertex_normals[m.faces.ravel()])
+        elif mesh.metadata.get("organic"):
+            organic.check_precision(m)
         self._charts[id(m)] = (material_id, self._matrix.copy(), _curve, uv, uv1, uv_sets)
         self._active[family].append((m, color.lstrip("#").lower()))
 
@@ -260,6 +220,21 @@ class World:
     def pipe(self, path, r, c, f="metal", corners=.06, n=10, *, material_id=None):
         self.put(_tube(path, r, n, corners), c, f, material_id=material_id, _curve=("rings", n))
 
+    def terrain(self, p, size, heights, c, f="matte", *, material_id=None):
+        self.put(_terrain(p, size, heights), c, f, material_id=material_id)
+
+    def canopy(self, p, size, c, f="foliage", density=2, seed=0, *, material_id=None):
+        self.put(organic.canopy(p, size, density=density, seed=seed), c, f, material_id=material_id)
+
+    def branch(self, path, r0, r1, c, f="wood", flare=.25, n=10, gnarl=.10, seed=0, *, material_id=None):
+        mesh = organic.branch(path, r0, r1, flare=flare, n=n, gnarl=gnarl, seed=seed,
+                              triangle_budget=self._branch_budget)
+        self.put(mesh, c, f, material_id=material_id, _curve=("rings", n))
+        self._branch_budget -= len(mesh.faces)
+
+    def rock(self, p, size, c, f="matte", crispness=.55, seed=0, *, material_id=None):
+        self.put(organic.rock(p, size, crispness=crispness, seed=seed), c, f, material_id=material_id)
+
     def save(self, folder, *, style=None, asset_plan=None, **settings):
         """Return metadata and write GLB + runtime JSON. Can export repeatedly."""
         if not self.objects or self._active is not None:
@@ -288,11 +263,11 @@ class World:
                 colors = defaultdict(list)
                 for m, c in items:
                     colors[c].append(m)
-                painted = [_paint(merge_geometry(ms), c, family == "unlit")
-                           for c, ms in colors.items()]
+                painted = [_paint(ms, c, family == "unlit", center) for c, ms in colors.items()]
                 merged = tm.util.concatenate(painted)
                 merged.vertex_normals = np.vstack([m.vertex_normals for m in painted])
-                merged.apply_translation(-center)
+                if any(m.metadata.get("terrain") for m, _ in items):
+                    map_painted_terrain(merged, merged.vertices + center)
                 count += len(merged.faces)
                 scene.add_geometry(merged, parent_node_name=uid, node_name=tag, geom_name=tag)
                 parts[tag] = dict(family=family, pattern=self.objects[uid]["pattern"])
@@ -342,90 +317,15 @@ def _paint_hero(scene, uid, obj, plan, ids, parts):
     return len(points) // 3
 
 
-def _planar(mesh, basis, wood, origin):
-    """Project each face in the part frame, using physical distances after scaling."""
-    vertices = (mesh.vertices - origin) @ basis
-    faces = mesh.faces
-    axis = np.abs(mesh.face_normals @ basis).argmax(1)
-    axes = np.array([[2, 1], [0, 2], [0, 1]])[axis]
-    if wood:
-        spans = np.ptp(vertices, axis=0)[axes]
-        swap = spans[:, 1] > spans[:, 0]
-        axes[swap] = axes[swap, ::-1]
-    uv = np.take_along_axis(vertices[faces], axes[:, None, :], axis=2)
-    uv[:, :, 1] *= np.where(axes[:, 1:] == 1, -1, 1)
-    return uv
-
-
-def _arc_uv(mesh, uv, curve, basis, grain):
-    """Unroll the side strip by distance around and along the swept rings."""
-    kind, n = curve
-    v, f = mesh.vertices, mesh.faces
-    if kind == "sphere":
-        local = (v-mesh.bounds.mean(0)) @ basis
-        radii = np.abs(local).max(0)
-        unit = local / radii
-        angles = np.arctan2(unit[:, 2], unit[:, 0])[f]
-        poles = np.abs(unit[f, 1]) > .999999
-        hi = np.where(poles, -np.inf, angles).max(axis=1)
-        lo = np.where(poles, np.inf, angles).min(axis=1)
-        angles = np.where(((hi-lo > np.pi)[:, None]) & (angles < 0), angles+2*np.pi, angles)
-        angles[poles] = np.broadcast_to((np.where(poles, 0, angles).sum(1)/2)[:, None], f.shape)[poles]
-        # Integrate elliptical arcs on a fixed grid, including the longitude seam.
-        def arc(angle, a, b):
-            grid = np.linspace(-np.pi, 3*np.pi, 1025)
-            length = np.hypot(np.diff(a*np.cos(grid)), np.diff(b*np.sin(grid)))
-            return np.interp(angle, grid, np.r_[0, length.cumsum()])
-        uv[:, :, 0] = arc(angles, radii[0], radii[2])
-        uv[:, :, 1] = -arc(np.arcsin(unit[f, 1].clip(-1, 1)), radii[[0, 2]].mean(), radii[1])
-        return
-    if kind == "cylinder":
-        # Trimesh cylinders have cap centres interleaved with the two rims.
-        idx = np.stack((f[::4, 0], f[3::4, 0]))
-    else:
-        idx = np.arange(len(v)//n*n).reshape(-1, n)
-    rings = v[idx]
-    lookup = np.full(len(v), -1, int)
-    lookup[idx] = np.arange(idx.size).reshape(idx.shape)
-    layer, col = divmod(lookup[f], n)
-    side = (layer.min(1) >= 0) & (np.ptp(layer, axis=1) == 1)
-    layer, col = layer[side], col[side]
-    col[(np.ptp(col, axis=1)[:, None] == n-1) & (col == 0)] = n
-    widths = np.linalg.norm(np.roll(rings, -1, axis=1)-rings, axis=2)
-    u = np.pad(widths.mean(0).cumsum(), (1, 0))
-    lengths = np.linalg.norm(np.diff(rings, axis=0), axis=2)
-    t = np.r_[0, lengths.mean(1).cumsum()]
-    if grain and t[-1] > np.ptp(rings, axis=1).max():
-        uv[side] = np.stack((t[layer], u[col]), axis=2)
-    else:
-        uv[side] = np.stack((u[col], -t[layer]), axis=2)
-
-
-def _tangents(points, normal, uv):
-    tri = points.reshape(-1, 3, 3).astype(float)
-    ab, ac = tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0]
-    chart = uv.reshape(-1, 3, 2).astype(float)
-    (u, v), (s, t) = (chart[:, i].T-chart[:, 0].T for i in (1, 2))
-    det = u*t-v*s
-    if np.any(det == 0):
-        raise ValueError("Degenerate normal UV triangle")
-    tangent = ((ab*t[:, None]-ac*v[:, None])/det[:, None]).repeat(3, axis=0)
-    bitangent = ((ac*u[:, None]-ab*s[:, None])/det[:, None]).repeat(3, axis=0)
-    tangent -= normal*(tangent*normal).sum(1, keepdims=True)
-    tangent = tm.unitize(tangent)
-    w = np.sign((np.cross(normal, tangent)*bitangent).sum(1))
-    if not np.all(abs(w) == 1):
-        raise ValueError("Collapsed tangent frame")
-    return np.column_stack((tangent, w))
-
-
 def _attributes(mesh, chart, family, architecture, tile, selectors, center):
     _, matrix, curve, uv0, uv1, _ = chart
     basis = np.eye(3) if architecture else tm.unitize(matrix[:3, :3].T).T
     indices = mesh.faces.ravel()
-    normal = normals(mesh) if uv0 is None else mesh.vertex_normals[indices]
+    normal = _corner_normals(mesh, uv0 is not None)
     attrs = {"POSITION": mesh.vertices[indices]-center, "NORMAL": normal}
-    if uv0 is None:
+    if mesh.metadata.get("terrain"):
+        attrs["TEXCOORD_0"] = terrain_uv(mesh.vertices[indices])/tile
+    elif uv0 is None:
         grain = family in ("wood", "metal") and not architecture
         uv = _planar(mesh, basis, grain, 0 if architecture else matrix[:3, 3])
         if curve:
@@ -439,6 +339,10 @@ def _attributes(mesh, chart, family, architecture, tile, selectors, center):
     if 1 in selectors.values() and uv1 is None:
         raise ValueError("Missing TEXCOORD_1")
     attrs = {k: np.asarray(a, "<f4") for k, a in attrs.items()}
+    if mesh.metadata.get("organic"):
+        attrs["NORMAL"] = organic.finalize_normals(attrs["POSITION"], attrs["NORMAL"])
+    for uv_idx in set(selectors.values()):
+        _check_uv_chart_budget(attrs[f"TEXCOORD_{uv_idx}"], max_degenerate_ratio=0.0)
     attrs["TANGENT"] = _tangents(attrs["POSITION"], attrs["NORMAL"].astype(float),
                                   attrs[f"TEXCOORD_{selectors.get('normal', 0)}"]).astype("<f4")
     if not all(np.isfinite(a).all() for a in attrs.values()):
@@ -536,8 +440,11 @@ def _save_textured(world, folder, settings, asset_plan, pack: MaterialPack, styl
             albedos.append(means.get(key, (1.,)*3))
             attrs["POSITION"] -= center
             attrs = {k: np.asarray(a, "<f4") for k, a in attrs.items()}
-            uv = attrs[f"TEXCOORD_{selectors.get('normal', 0)}"]
-            attrs["TANGENT"] = _tangents(attrs["POSITION"], attrs["NORMAL"].astype(float), uv).astype("<f4")
+            for uv_idx in set(selectors.values()):
+                _check_uv_chart_budget(attrs[f"TEXCOORD_{uv_idx}"])
+            uv = attrs[f"TEXCOORD_{selectors.get('normal', selectors.get('albedo', 0))}"]
+            attrs["TANGENT"] = _tangents(attrs["POSITION"], attrs["NORMAL"].astype(float), uv,
+                                         allow_fallback=True).astype("<f4")
             emit(tag, attrs, mat)
         if imported:
             pack.harmonize_surfaces(imported, row, albedos)
@@ -550,7 +457,7 @@ def _save_textured(world, folder, settings, asset_plan, pack: MaterialPack, styl
                 family = source_family
                 chart = world._charts[id(mesh)]
                 explicit, _, curve, uv0, uv1, policy = chart
-                key = pack.resolve(explicit, family, uid)
+                key = None if explicit is SCALAR_FINISH else pack.resolve(explicit, family, uid)
                 if key:
                     family, tile = pack.RECIPES[key][:2]
                 else:
@@ -563,7 +470,8 @@ def _save_textured(world, folder, settings, asset_plan, pack: MaterialPack, styl
                     if set(policy)-selectors.keys() or any(type(i) is not int or i not in (0, 1) for i in policy.values()):
                         raise ValueError("Invalid UV policy")
                     selectors.update(policy)
-                mapping = "imported" if uv0 is not None else curve[0] if curve else "world" if architecture else "local"
+                planar = "world" if architecture or mesh.metadata.get("terrain") else "local"
+                mapping = "imported" if uv0 is not None else curve[0] if curve else planar
                 batch = (family, color, key, tile, mapping, uv1 is not None, tuple(selectors.items()))
                 batches[batch].append(_attributes(mesh, chart, family, architecture, tile, selectors, center))
 
@@ -588,6 +496,9 @@ def _save_textured(world, folder, settings, asset_plan, pack: MaterialPack, styl
     meta = dict(settings, style=style, objects=world.objects, parts=parts, triangles=count,
                 texture_manifest=dict(style=style, version=pack.VERSION, seed=pack.SEED, size=pack.SIZE,
                                       dimensions=dimensions, images=summary))
+    exts = sorted({ext for m in doc.get("materials", []) for ext in m.get("extensions", {})})
+    if exts:
+        doc["extensionsUsed"] = exts
     save_glb(folder/"world.glb", doc, binary)
     (folder/"world.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False, allow_nan=False)+"\n")
     _readback(folder, doc, expected)
