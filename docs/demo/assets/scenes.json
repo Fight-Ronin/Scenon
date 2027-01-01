@@ -4504,6 +4504,2021 @@
           }
         }
       ]
+    },
+    {
+      "slug": "meadow",
+      "index": "05",
+      "title": "Meadow Courtyard",
+      "short_label": "Meadow",
+      "subtitle": "Open-air garden horizon \u00b7 Ghibli Meadow, Golden Hour & Endfield",
+      "category": "Outdoor \u00b7 Themes",
+      "meta_tag": "3 Themes",
+      "accent": "#a6cf77",
+      "intent": "Keep the garden table and hedge in place. Move the vase or the potted tree, then follow the path around the table and compare the distant hills.",
+      "bounds_min": [
+        -8.0,
+        -0.21,
+        -9.0
+      ],
+      "bounds_max": [
+        8.0,
+        2.4,
+        9.0
+      ],
+      "editable": [
+        "TableVase",
+        "DriedArrangement",
+        "BlackPlanter",
+        "PlanterTree",
+        "GardenBall",
+        "FoldingChairs"
+      ],
+      "locked": [
+        "Floor",
+        "GardenTable",
+        "HouseFacade",
+        "IvyHedge",
+        "HouseShrubs",
+        "FloweringBush",
+        "GardenShed",
+        "GardenTree",
+        "PondGrating",
+        "RaisedBed"
+      ],
+      "views": [
+        {
+          "eye": [
+            -0.8324,
+            0.9486,
+            1.947
+          ],
+          "at": [
+            -0.0238,
+            0.4749,
+            -0.2462
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.14,
+          "label": "Table & Hedge",
+          "matched": true
+        },
+        {
+          "eye": [
+            -5.12,
+            1.803500056266785,
+            -5.76
+          ],
+          "at": [
+            0.2569186054022698,
+            0.7499999967217446,
+            -0.052330272357699215
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 60,
+          "label": "Meadow Horizon",
+          "matched": true
+        },
+        {
+          "eye": [
+            -1.0847,
+            1.2049,
+            -1.3843
+          ],
+          "at": [
+            -0.235,
+            0.6188,
+            -0.1422
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.14,
+          "label": "Vase & Facade",
+          "matched": true
+        },
+        {
+          "eye": [
+            -1.9199,
+            1.2018,
+            -0.256
+          ],
+          "at": [
+            -0.2019,
+            0.6747,
+            0.1838
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.14,
+          "label": "Patio Tree",
+          "matched": true
+        },
+        {
+          "eye": [
+            0.2773,
+            1.205,
+            -1.6003
+          ],
+          "at": [
+            -0.0181,
+            0.6218,
+            -0.1553
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.14,
+          "label": "Garden Chairs",
+          "matched": true
+        },
+        {
+          "eye": [
+            1.3825,
+            1.5761,
+            0.5365
+          ],
+          "at": [
+            -0.0568,
+            0.6765,
+            0.0343
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.14,
+          "label": "Tabletop",
+          "matched": true
+        },
+        {
+          "eye": [
+            0.4644,
+            1.5526,
+            1.3681
+          ],
+          "at": [
+            -0.0273,
+            0.6584,
+            0.0285
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.14,
+          "label": "Vase Shadow",
+          "matched": true
+        },
+        {
+          "eye": [
+            5.12,
+            1.803500056266785,
+            5.76
+          ],
+          "at": [
+            0.2569186054022698,
+            0.7499999967217446,
+            -0.052330272357699215
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 60,
+          "label": "Hedge Overview",
+          "matched": true
+        }
+      ],
+      "walk": {
+        "floor_y": 0.035,
+        "eye_y": 1.52,
+        "points": [
+          [
+            0.76,
+            0.035,
+            -1.559
+          ],
+          [
+            0.849,
+            0.035,
+            0.352
+          ],
+          [
+            0.313,
+            0.035,
+            0.955
+          ],
+          [
+            -0.939,
+            0.035,
+            1.961
+          ]
+        ],
+        "look_focus": [
+          0.0,
+          0.8,
+          0.0
+        ],
+        "loop": false
+      },
+      "default_variant": "ghibli_meadow",
+      "compare_layers": [
+        {
+          "slug": "ghibli_meadow",
+          "label": "Ghibli Meadow",
+          "accent": "#a6cf77",
+          "images": [
+            "assets/views/meadow/ghibli_meadow_poster.webp",
+            "assets/views/meadow/ghibli_meadow_01.webp",
+            "assets/views/meadow/ghibli_meadow_02.webp",
+            "assets/views/meadow/ghibli_meadow_03.webp",
+            "assets/views/meadow/ghibli_meadow_04.webp",
+            "assets/views/meadow/ghibli_meadow_05.webp",
+            "assets/views/meadow/ghibli_meadow_06.webp",
+            "assets/views/meadow/ghibli_meadow_07.webp"
+          ]
+        },
+        {
+          "slug": "golden",
+          "label": "Golden Hour",
+          "accent": "#ffb35c",
+          "images": [
+            "assets/views/meadow/golden_poster.webp",
+            "assets/views/meadow/golden_01.webp",
+            "assets/views/meadow/golden_02.webp",
+            "assets/views/meadow/golden_03.webp",
+            "assets/views/meadow/golden_04.webp",
+            "assets/views/meadow/golden_05.webp",
+            "assets/views/meadow/golden_06.webp",
+            "assets/views/meadow/golden_07.webp"
+          ]
+        },
+        {
+          "slug": "endfield",
+          "label": "Endfield",
+          "accent": "#b5cadb",
+          "images": [
+            "assets/views/meadow/endfield_poster.webp",
+            "assets/views/meadow/endfield_01.webp",
+            "assets/views/meadow/endfield_02.webp",
+            "assets/views/meadow/endfield_03.webp",
+            "assets/views/meadow/endfield_04.webp",
+            "assets/views/meadow/endfield_05.webp",
+            "assets/views/meadow/endfield_06.webp",
+            "assets/views/meadow/endfield_07.webp"
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "slug": "ghibli_meadow",
+          "label": "Ghibli Meadow",
+          "style_key": "genshin",
+          "default_mood": "day",
+          "accent": "#a6cf77",
+          "glb": "assets/glb/meadow_ghibli.glb",
+          "glb_bytes": 3419776,
+          "triangles": 73568,
+          "bounds_min": [
+            -8.0,
+            -0.21,
+            -9.0
+          ],
+          "bounds_max": [
+            8.0,
+            2.4,
+            9.0
+          ],
+          "poster": "assets/views/meadow/ghibli_meadow_poster.webp",
+          "editable": [
+            "TableVase",
+            "DriedArrangement",
+            "BlackPlanter",
+            "PlanterTree",
+            "GardenBall",
+            "FoldingChairs"
+          ],
+          "locked": [
+            "Floor",
+            "GardenTable",
+            "HouseFacade",
+            "IvyHedge",
+            "HouseShrubs",
+            "FloweringBush",
+            "GardenShed",
+            "GardenTree",
+            "PondGrating",
+            "RaisedBed"
+          ],
+          "node_materials": {
+            "Floor": {
+              "shadow": false
+            },
+            "PatioStone": {
+              "shadow": true
+            },
+            "GardenTable": {
+              "shadow": true
+            },
+            "TableVase": {
+              "shadow": true
+            },
+            "DriedArrangement": {
+              "shadow": true
+            },
+            "MeadowMargins": {
+              "shadow": false
+            },
+            "PatioIngroundLights": {
+              "shadow": true
+            },
+            "WildflowerTufts": {
+              "shadow": true
+            },
+            "HouseFacade": {
+              "shadow": true
+            },
+            "IvyHedge": {
+              "shadow": true
+            },
+            "HouseShrubs": {
+              "shadow": true
+            },
+            "FloweringBush": {
+              "shadow": true
+            },
+            "GardenShed": {
+              "shadow": true
+            },
+            "GardenTree": {
+              "shadow": true
+            },
+            "BlackPlanter": {
+              "shadow": true
+            },
+            "PlanterTree": {
+              "shadow": true
+            },
+            "GardenBall": {
+              "shadow": true
+            },
+            "PondGrating": {
+              "shadow": true
+            },
+            "RaisedBed": {
+              "shadow": true
+            },
+            "FoldingChairs": {
+              "shadow": true
+            }
+          },
+          "lighting": {
+            "sun": [
+              -33.0,
+              202.0,
+              0.0
+            ],
+            "sun_color": "ffe8be",
+            "sun_energy": 1.78,
+            "ambient": 0.3,
+            "ambient_color": "cadff9",
+            "sky_top": "4aa6ea",
+            "sky_horizon": "ffe8c2",
+            "ground_horizon": "e2eedb",
+            "sky_ground": "78ab7e",
+            "bloom_intensity": 0.14,
+            "shadow_tint": "7d96c8",
+            "outline_color": "2e2c3e",
+            "ink": 0.68,
+            "lights": [],
+            "outdoor_horizon": {
+              "center_xz": [
+                0.097,
+                -0.47
+              ],
+              "safe_radius": 14.46,
+              "floor_y": 0.0,
+              "ground_color": "447431",
+              "tile_m": [
+                0.6,
+                0.6
+              ],
+              "sky_ambient": 0.45,
+              "source_part": "Floor_foliage_0"
+            },
+            "env_defaults": {
+              "sun": [
+                -33,
+                202,
+                0
+              ],
+              "sun_color": "ffdfac",
+              "sun_energy": 1.7,
+              "ambient": 0.26,
+              "ambient_color": "c4cef9",
+              "ink": 1.0,
+              "ssao_radius": 0.25,
+              "ssao_intensity": 2.05,
+              "shadow_distance": 19.0,
+              "shadow_bias": 0.024,
+              "shadow_normal_bias": 0.24,
+              "light_angular_distance": 0.85,
+              "shadow_blur": 0.95,
+              "tonemap_white": 5.5,
+              "bloom_intensity": 0.12,
+              "glow_hdr_threshold": 1.65,
+              "glow_bloom": 0.0,
+              "sky_top": "4d99ed",
+              "sky_horizon": "ffdfb1",
+              "ground_horizon": "e1e8f3",
+              "sky_ground": "769fc6",
+              "sky_curve": 0.15,
+              "ground_curve": 0.1,
+              "background_energy_multiplier": 1.05,
+              "tonemap_exposure": 1.0,
+              "adjustment_contrast": 1.12,
+              "adjustment_saturation": 1.22,
+              "outline_color": "302443",
+              "reflect_sky": false,
+              "reflection_intensity": 0.65,
+              "tilt_shift_dof": false
+            },
+            "moods": {
+              "day": {
+                "elevation": null,
+                "sun_energy": null,
+                "sun_color": null,
+                "ambient": null,
+                "ambient_color": null,
+                "practical": 1.0,
+                "window": 1.0,
+                "emissive": 1.0,
+                "sky_top": null,
+                "sky_horizon": null,
+                "ground_horizon": null,
+                "sky_ground": null,
+                "background_energy": null,
+                "bloom_intensity": null,
+                "exposure": null,
+                "background": null,
+                "version": 1
+              },
+              "golden": {
+                "elevation": -15,
+                "sun_energy": 1.62,
+                "sun_color": "FFB36B",
+                "ambient": 0.34,
+                "ambient_color": "F1CCBE",
+                "practical": 1.18,
+                "window": 0.72,
+                "emissive": 1.1,
+                "sky_top": "6E79C8",
+                "sky_horizon": "FFAC69",
+                "ground_horizon": "E5B598",
+                "sky_ground": "846C81",
+                "background_energy": 0.92,
+                "bloom_intensity": 0.18,
+                "exposure": 1.0,
+                "background": null,
+                "version": 1
+              },
+              "night": {
+                "elevation": -24,
+                "sun_energy": 0.16,
+                "sun_color": "91B6F4",
+                "ambient": 0.26,
+                "ambient_color": "9BB4EA",
+                "practical": 1.65,
+                "window": 0.12,
+                "emissive": 1.35,
+                "sky_top": "101D43",
+                "sky_horizon": "384F83",
+                "ground_horizon": "354464",
+                "sky_ground": "18283F",
+                "background_energy": 0.35,
+                "bloom_intensity": 0.21,
+                "exposure": 1.08,
+                "background": null,
+                "version": 1
+              }
+            }
+          }
+        },
+        {
+          "slug": "golden",
+          "label": "Golden Hour",
+          "style_key": "genshin",
+          "default_mood": "golden",
+          "accent": "#ffb35c",
+          "glb": "assets/glb/meadow_golden.glb",
+          "glb_bytes": 3456560,
+          "triangles": 73568,
+          "bounds_min": [
+            -8.0,
+            -0.21,
+            -9.0
+          ],
+          "bounds_max": [
+            8.0,
+            2.4,
+            9.0
+          ],
+          "poster": "assets/views/meadow/golden_poster.webp",
+          "editable": [
+            "TableVase",
+            "DriedArrangement",
+            "BlackPlanter",
+            "PlanterTree",
+            "GardenBall",
+            "FoldingChairs"
+          ],
+          "locked": [
+            "Floor",
+            "GardenTable",
+            "HouseFacade",
+            "IvyHedge",
+            "HouseShrubs",
+            "FloweringBush",
+            "GardenShed",
+            "GardenTree",
+            "PondGrating",
+            "RaisedBed"
+          ],
+          "node_materials": {
+            "Floor": {
+              "shadow": false
+            },
+            "PatioStone": {
+              "shadow": true
+            },
+            "GardenTable": {
+              "shadow": true
+            },
+            "TableVase": {
+              "shadow": true
+            },
+            "DriedArrangement": {
+              "shadow": true
+            },
+            "MeadowMargins": {
+              "shadow": false
+            },
+            "PatioIngroundLights": {
+              "shadow": true
+            },
+            "WildflowerTufts": {
+              "shadow": true
+            },
+            "HouseFacade": {
+              "shadow": true
+            },
+            "IvyHedge": {
+              "shadow": true
+            },
+            "HouseShrubs": {
+              "shadow": true
+            },
+            "FloweringBush": {
+              "shadow": true
+            },
+            "GardenShed": {
+              "shadow": true
+            },
+            "GardenTree": {
+              "shadow": true
+            },
+            "BlackPlanter": {
+              "shadow": true
+            },
+            "PlanterTree": {
+              "shadow": true
+            },
+            "GardenBall": {
+              "shadow": true
+            },
+            "PondGrating": {
+              "shadow": true
+            },
+            "RaisedBed": {
+              "shadow": true
+            },
+            "FoldingChairs": {
+              "shadow": true
+            }
+          },
+          "lighting": {
+            "sun": [
+              -33.0,
+              202.0,
+              0.0
+            ],
+            "sun_color": "ffe2ac",
+            "sun_energy": 2.08,
+            "ambient": 0.37,
+            "ambient_color": "d8dcfa",
+            "sky_top": "4d99ed",
+            "sky_horizon": "ffdfb1",
+            "ground_horizon": "e1e8f3",
+            "sky_ground": "769fc6",
+            "bloom_intensity": 0.16,
+            "shadow_tint": "a39ed4",
+            "outline_color": "302443",
+            "ink": 0.76,
+            "lights": [],
+            "outdoor_horizon": {
+              "center_xz": [
+                0.097,
+                -0.47
+              ],
+              "safe_radius": 14.46,
+              "floor_y": 0.0,
+              "ground_color": "687e36",
+              "tile_m": [
+                0.6,
+                0.6
+              ],
+              "sky_ambient": 0.45,
+              "source_part": "Floor_foliage_0"
+            },
+            "env_defaults": {
+              "sun": [
+                -33,
+                202,
+                0
+              ],
+              "sun_color": "ffdfac",
+              "sun_energy": 1.7,
+              "ambient": 0.26,
+              "ambient_color": "c4cef9",
+              "ink": 1.0,
+              "ssao_radius": 0.25,
+              "ssao_intensity": 2.05,
+              "shadow_distance": 19.0,
+              "shadow_bias": 0.024,
+              "shadow_normal_bias": 0.24,
+              "light_angular_distance": 0.85,
+              "shadow_blur": 0.95,
+              "tonemap_white": 5.5,
+              "bloom_intensity": 0.12,
+              "glow_hdr_threshold": 1.65,
+              "glow_bloom": 0.0,
+              "sky_top": "4d99ed",
+              "sky_horizon": "ffdfb1",
+              "ground_horizon": "e1e8f3",
+              "sky_ground": "769fc6",
+              "sky_curve": 0.15,
+              "ground_curve": 0.1,
+              "background_energy_multiplier": 1.05,
+              "tonemap_exposure": 1.0,
+              "adjustment_contrast": 1.12,
+              "adjustment_saturation": 1.22,
+              "outline_color": "302443",
+              "reflect_sky": false,
+              "reflection_intensity": 0.65,
+              "tilt_shift_dof": false
+            },
+            "moods": {
+              "day": {
+                "elevation": null,
+                "sun_energy": null,
+                "sun_color": null,
+                "ambient": null,
+                "ambient_color": null,
+                "practical": 1.0,
+                "window": 1.0,
+                "emissive": 1.0,
+                "sky_top": null,
+                "sky_horizon": null,
+                "ground_horizon": null,
+                "sky_ground": null,
+                "background_energy": null,
+                "bloom_intensity": null,
+                "exposure": null,
+                "background": null,
+                "version": 1
+              },
+              "golden": {
+                "elevation": -15,
+                "sun_energy": 1.62,
+                "sun_color": "FFB36B",
+                "ambient": 0.34,
+                "ambient_color": "F1CCBE",
+                "practical": 1.18,
+                "window": 0.72,
+                "emissive": 1.1,
+                "sky_top": "6E79C8",
+                "sky_horizon": "FFAC69",
+                "ground_horizon": "E5B598",
+                "sky_ground": "846C81",
+                "background_energy": 0.92,
+                "bloom_intensity": 0.18,
+                "exposure": 1.0,
+                "background": null,
+                "version": 1
+              },
+              "night": {
+                "elevation": -24,
+                "sun_energy": 0.16,
+                "sun_color": "91B6F4",
+                "ambient": 0.26,
+                "ambient_color": "9BB4EA",
+                "practical": 1.65,
+                "window": 0.12,
+                "emissive": 1.35,
+                "sky_top": "101D43",
+                "sky_horizon": "384F83",
+                "ground_horizon": "354464",
+                "sky_ground": "18283F",
+                "background_energy": 0.35,
+                "bloom_intensity": 0.21,
+                "exposure": 1.08,
+                "background": null,
+                "version": 1
+              }
+            }
+          }
+        },
+        {
+          "slug": "endfield",
+          "label": "Endfield",
+          "style_key": "endfield",
+          "default_mood": "day",
+          "accent": "#b5cadb",
+          "glb": "assets/glb/meadow_endfield.glb",
+          "glb_bytes": 3664252,
+          "triangles": 73568,
+          "bounds_min": [
+            -8.0,
+            -0.21,
+            -9.0
+          ],
+          "bounds_max": [
+            8.0,
+            2.4,
+            9.0
+          ],
+          "poster": "assets/views/meadow/endfield_poster.webp",
+          "editable": [
+            "TableVase",
+            "DriedArrangement",
+            "BlackPlanter",
+            "PlanterTree",
+            "GardenBall",
+            "FoldingChairs"
+          ],
+          "locked": [
+            "Floor",
+            "GardenTable",
+            "HouseFacade",
+            "IvyHedge",
+            "HouseShrubs",
+            "FloweringBush",
+            "GardenShed",
+            "GardenTree",
+            "PondGrating",
+            "RaisedBed"
+          ],
+          "node_materials": {
+            "Floor": {
+              "shadow": false
+            },
+            "PatioStone": {
+              "shadow": true
+            },
+            "GardenTable": {
+              "shadow": true
+            },
+            "TableVase": {
+              "shadow": true
+            },
+            "DriedArrangement": {
+              "shadow": true
+            },
+            "MeadowMargins": {
+              "shadow": false
+            },
+            "PatioIngroundLights": {
+              "shadow": true
+            },
+            "WildflowerTufts": {
+              "shadow": true
+            },
+            "HouseFacade": {
+              "shadow": true
+            },
+            "IvyHedge": {
+              "shadow": true
+            },
+            "HouseShrubs": {
+              "shadow": true
+            },
+            "FloweringBush": {
+              "shadow": true
+            },
+            "GardenShed": {
+              "shadow": true
+            },
+            "GardenTree": {
+              "shadow": true
+            },
+            "BlackPlanter": {
+              "shadow": true
+            },
+            "PlanterTree": {
+              "shadow": true
+            },
+            "GardenBall": {
+              "shadow": true
+            },
+            "PondGrating": {
+              "shadow": true
+            },
+            "RaisedBed": {
+              "shadow": true
+            },
+            "FoldingChairs": {
+              "shadow": true
+            }
+          },
+          "lighting": {
+            "sun": [
+              -33.0,
+              202.0,
+              0.0
+            ],
+            "sun_color": "F1F4F6",
+            "sun_energy": 1.6,
+            "ambient": 0.38,
+            "ambient_color": "DCE5EA",
+            "sky_top": "7796AF",
+            "sky_horizon": "DCE6EB",
+            "ground_horizon": "B6C3CC",
+            "sky_ground": "82919A",
+            "bloom_intensity": 0.065,
+            "shadow_tint": "758BA1",
+            "outline_color": "1E2B36",
+            "ink": 0.3,
+            "lights": [],
+            "outdoor_horizon": {
+              "center_xz": [
+                0.097,
+                -0.47
+              ],
+              "safe_radius": 14.46,
+              "floor_y": 0.0,
+              "ground_color": "718970",
+              "tile_m": [
+                0.6,
+                0.6
+              ],
+              "sky_ambient": 0.45,
+              "source_part": "Floor_foliage_0"
+            },
+            "env_defaults": {
+              "sun": [
+                -38,
+                202,
+                0
+              ],
+              "sun_color": "F1F4F6",
+              "sun_energy": 1.6,
+              "ambient": 0.38,
+              "ambient_color": "DCE5EA",
+              "ink": 0.3,
+              "ssao_radius": 0.2,
+              "ssao_intensity": 1.12,
+              "shadow_distance": 20.0,
+              "shadow_bias": 0.022,
+              "shadow_normal_bias": 0.22,
+              "light_angular_distance": 1.2,
+              "shadow_blur": 0.9,
+              "tonemap_white": 5.8,
+              "bloom_intensity": 0.065,
+              "glow_hdr_threshold": 1.8,
+              "glow_bloom": 0.0,
+              "sky_top": "7796AF",
+              "sky_horizon": "DCE6EB",
+              "ground_horizon": "B6C3CC",
+              "sky_ground": "82919A",
+              "sky_curve": 0.22,
+              "ground_curve": 0.16,
+              "background_energy_multiplier": 0.96,
+              "tonemap_exposure": 1.07,
+              "adjustment_contrast": 1.025,
+              "adjustment_saturation": 0.98,
+              "glow_hdr_scale": 0.55,
+              "glow_hdr_luminance_cap": 4.0,
+              "outline_color": "1E2B36",
+              "reflect_sky": true,
+              "reflection_intensity": 0.9,
+              "tilt_shift_dof": false
+            },
+            "moods": {
+              "day": {
+                "elevation": null,
+                "sun_energy": null,
+                "sun_color": null,
+                "ambient": null,
+                "ambient_color": null,
+                "practical": 1.0,
+                "window": 1.0,
+                "emissive": 1.0,
+                "sky_top": null,
+                "sky_horizon": null,
+                "ground_horizon": null,
+                "sky_ground": null,
+                "background_energy": null,
+                "bloom_intensity": null,
+                "exposure": null,
+                "background": null,
+                "version": 1
+              },
+              "golden": {
+                "elevation": -17,
+                "sun_energy": 1.22,
+                "sun_color": "FFC48B",
+                "ambient": 0.32,
+                "ambient_color": "DCCBC2",
+                "practical": 1.15,
+                "window": 0.65,
+                "emissive": 1.1,
+                "sky_top": "74849D",
+                "sky_horizon": "EFB183",
+                "ground_horizon": "BEA89A",
+                "sky_ground": "695F63",
+                "background_energy": 0.78,
+                "bloom_intensity": 0.085,
+                "exposure": 0.98,
+                "background": null,
+                "version": 1
+              },
+              "night": {
+                "elevation": -26,
+                "sun_energy": 0.12,
+                "sun_color": "8BB8F2",
+                "ambient": 0.28,
+                "ambient_color": "94B1D5",
+                "practical": 1.55,
+                "window": 0.1,
+                "emissive": 1.45,
+                "sky_top": "0D1A30",
+                "sky_horizon": "304864",
+                "ground_horizon": "273B50",
+                "sky_ground": "142334",
+                "background_energy": 0.28,
+                "bloom_intensity": 0.12,
+                "exposure": 1.07,
+                "background": null,
+                "version": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "slug": "bistro",
+      "index": "06",
+      "title": "Bistro Edit",
+      "short_label": "Bistro Edit",
+      "subtitle": "Live scenon edit \u00b7 Ghibli Morning & Cyberpunk Bistro",
+      "category": "Live Edit \u00b7 Themes",
+      "meta_tag": "Edit \u00b7 2 Themes",
+      "accent": "#f0bd78",
+      "intent": "Turn the dining room into a neon bistro, then bring back the morning light. Keep the table fixed and the aisle open. Look for the neon totem and its replacement, a potted olive.",
+      "bounds_min": [
+        -2.648,
+        -0.11,
+        -2.427
+      ],
+      "bounds_max": [
+        5.272,
+        2.902,
+        6.524
+      ],
+      "editable": [
+        "DiningArch",
+        "Tablecloth",
+        "DiningChair",
+        "NearChairTwo",
+        "NearChairThree",
+        "NearChairFour",
+        "NearChairFive",
+        "WindowChair",
+        "HearthChair",
+        "FarCenterChair",
+        "BookcaseChair",
+        "EndChair",
+        "HearthStove",
+        "BirdArtwork",
+        "MantelGarland",
+        "HorseArtwork",
+        "PottedOlive"
+      ],
+      "locked": [
+        "Floor",
+        "Ceiling",
+        "Walls",
+        "DiningTable",
+        "Fireplace",
+        "FireplaceMantel",
+        "Window",
+        "Curtains",
+        "PendantLight",
+        "BuiltInCupboard",
+        "Bookcase"
+      ],
+      "views": [
+        {
+          "eye": [
+            3.158893394698082,
+            2.199999999701977,
+            3.855260907432946
+          ],
+          "at": [
+            1.2658802850756952,
+            0.7900000009536743,
+            0.4710715924683714
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 60,
+          "label": "Bistro Overview",
+          "matched": true
+        },
+        {
+          "eye": [
+            1.5588,
+            1.3721,
+            5.9242
+          ],
+          "at": [
+            2.308,
+            1.3499,
+            -0.0288
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.99,
+          "label": "Dining Room",
+          "matched": true
+        },
+        {
+          "eye": [
+            -1.2434599914550775,
+            2.199999999701977,
+            -0.8158200683593746
+          ],
+          "at": [
+            1.2658802850756952,
+            0.7900000009536743,
+            0.4710715924683714
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 60,
+          "label": "Table & Corner",
+          "matched": true
+        },
+        {
+          "eye": [
+            0.6799,
+            1.2655,
+            2.4985
+          ],
+          "at": [
+            -1.4596,
+            -0.0399,
+            -1.0361
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.99,
+          "label": "Place Settings",
+          "matched": true
+        },
+        {
+          "eye": [
+            1.5128,
+            1.3579,
+            3.6806
+          ],
+          "at": [
+            -2.5322,
+            0.6673,
+            0.8643
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.99,
+          "label": "Window Seat",
+          "matched": true
+        },
+        {
+          "eye": [
+            3.673,
+            0.8109,
+            -0.7854
+          ],
+          "at": [
+            -1.6431,
+            0.8696,
+            -1.4757
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.99,
+          "label": "Chair Detail",
+          "matched": true
+        },
+        {
+          "eye": [
+            1.7552,
+            1.4382,
+            1.8763
+          ],
+          "at": [
+            4.5265,
+            2.1519,
+            -2.2833
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.99,
+          "label": "Mantel Art",
+          "matched": true
+        },
+        {
+          "eye": [
+            1.4037,
+            1.1766,
+            4.7056
+          ],
+          "at": [
+            -0.7271,
+            -0.2243,
+            1.7614
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ],
+          "fov": 47.99,
+          "label": "Open Aisle",
+          "matched": true
+        }
+      ],
+      "walk": {
+        "floor_y": 0.035,
+        "eye_y": 1.52,
+        "points": [
+          [
+            -0.1,
+            0.035,
+            2.528
+          ],
+          [
+            -1.374,
+            0.035,
+            1.249
+          ]
+        ],
+        "look_focus": [
+          1.27,
+          0.95,
+          0.47
+        ],
+        "loop": false
+      },
+      "default_variant": "ghibli_morning",
+      "compare_layers": [
+        {
+          "slug": "ghibli_morning",
+          "label": "Ghibli Morning",
+          "accent": "#f0bd78",
+          "images": [
+            "assets/views/bistro/ghibli_morning_poster.webp",
+            "assets/views/bistro/ghibli_morning_01.webp",
+            "assets/views/bistro/ghibli_morning_02.webp",
+            "assets/views/bistro/ghibli_morning_03.webp",
+            "assets/views/bistro/ghibli_morning_04.webp",
+            "assets/views/bistro/ghibli_morning_05.webp",
+            "assets/views/bistro/ghibli_morning_06.webp",
+            "assets/views/bistro/ghibli_morning_07.webp"
+          ]
+        },
+        {
+          "slug": "cyber_bistro",
+          "label": "Cyberpunk Bistro",
+          "accent": "#55ddff",
+          "images": [
+            "assets/views/bistro/cyber_bistro_poster.webp",
+            "assets/views/bistro/cyber_bistro_01.webp",
+            "assets/views/bistro/cyber_bistro_02.webp",
+            "assets/views/bistro/cyber_bistro_03.webp",
+            "assets/views/bistro/cyber_bistro_04.webp",
+            "assets/views/bistro/cyber_bistro_05.webp",
+            "assets/views/bistro/cyber_bistro_06.webp",
+            "assets/views/bistro/cyber_bistro_07.webp"
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "slug": "ghibli_morning",
+          "label": "Ghibli Morning",
+          "style_key": "genshin",
+          "default_mood": "day",
+          "accent": "#f0bd78",
+          "glb": "assets/glb/bistro_ghibli.glb",
+          "glb_bytes": 4013260,
+          "triangles": 96104,
+          "bounds_min": [
+            -2.648,
+            -0.11,
+            -2.427
+          ],
+          "bounds_max": [
+            5.272,
+            2.902,
+            6.524
+          ],
+          "poster": "assets/views/bistro/ghibli_morning_poster.webp",
+          "editable": [
+            "DiningArch",
+            "Tablecloth",
+            "DiningChair",
+            "NearChairTwo",
+            "NearChairThree",
+            "NearChairFour",
+            "NearChairFive",
+            "WindowChair",
+            "HearthChair",
+            "FarCenterChair",
+            "BookcaseChair",
+            "EndChair",
+            "HearthStove",
+            "BirdArtwork",
+            "MantelGarland",
+            "HorseArtwork",
+            "PottedOlive"
+          ],
+          "locked": [
+            "Floor",
+            "Ceiling",
+            "Walls",
+            "DiningTable",
+            "Fireplace",
+            "FireplaceMantel",
+            "Window",
+            "Curtains",
+            "PendantLight",
+            "BuiltInCupboard",
+            "Bookcase"
+          ],
+          "node_materials": {
+            "Floor": {
+              "shadow": true
+            },
+            "Ceiling": {
+              "shadow": true
+            },
+            "Walls": {
+              "shadow": true
+            },
+            "Cornice": {
+              "shadow": true
+            },
+            "DiningArch": {
+              "shadow": true
+            },
+            "DiningTable": {
+              "shadow": true
+            },
+            "Tablecloth": {
+              "shadow": true
+            },
+            "DiningChair": {
+              "shadow": true
+            },
+            "NearChairTwo": {
+              "shadow": true
+            },
+            "NearChairThree": {
+              "shadow": true
+            },
+            "NearChairFour": {
+              "shadow": true
+            },
+            "NearChairFive": {
+              "shadow": true
+            },
+            "WindowChair": {
+              "shadow": true
+            },
+            "HearthChair": {
+              "shadow": true
+            },
+            "FarCenterChair": {
+              "shadow": true
+            },
+            "BookcaseChair": {
+              "shadow": true
+            },
+            "EndChair": {
+              "shadow": true
+            },
+            "Fireplace": {
+              "shadow": true
+            },
+            "FireplaceMantel": {
+              "shadow": true
+            },
+            "HearthStove": {
+              "shadow": true
+            },
+            "BirdArtwork": {
+              "shadow": true
+            },
+            "BirdPictureLamp": {
+              "shadow": true
+            },
+            "MantelGarland": {
+              "shadow": true
+            },
+            "Window": {
+              "shadow": true
+            },
+            "WindowStocking": {
+              "shadow": true
+            },
+            "Curtains": {
+              "shadow": true
+            },
+            "PendantLight": {
+              "shadow": true
+            },
+            "BuiltInCupboard": {
+              "shadow": true
+            },
+            "Bookcase": {
+              "shadow": true
+            },
+            "HorseArtwork": {
+              "shadow": true
+            },
+            "HorsePictureLamp": {
+              "shadow": true
+            },
+            "IroningMat": {
+              "shadow": true
+            },
+            "SteamIron": {
+              "shadow": true
+            },
+            "SewingBasket": {
+              "shadow": true
+            },
+            "ThreadTray": {
+              "shadow": true
+            },
+            "NotionsJar": {
+              "shadow": true
+            },
+            "DrawstringBag": {
+              "shadow": true
+            },
+            "SewingPaper": {
+              "shadow": true
+            },
+            "Shears": {
+              "shadow": true
+            },
+            "TableBooks": {
+              "shadow": true
+            },
+            "FoldedFabrics": {
+              "shadow": true
+            },
+            "PottedOlive": {
+              "shadow": true
+            }
+          },
+          "lighting": {
+            "sun": [
+              -28.0,
+              -70.0,
+              0.0
+            ],
+            "sun_color": "ffdf9e",
+            "sun_energy": 1.85,
+            "ambient": 0.55,
+            "ambient_color": "fff1d9",
+            "sky_top": "91cce8",
+            "sky_horizon": "fff1ca",
+            "ground_horizon": "e1c99c",
+            "sky_ground": "b1be91",
+            "bloom_intensity": 0.16,
+            "shadow_tint": "9da99c",
+            "outline_color": "70513c",
+            "ink": 0.48,
+            "lights": [
+              {
+                "at": [
+                  1.467,
+                  2.485,
+                  1.174
+                ],
+                "color": "ffda99",
+                "energy": 1.18,
+                "range": 4.8,
+                "shadow": true,
+                "size": 0.42,
+                "attenuation": 1.35
+              },
+              {
+                "at": [
+                  -1.678,
+                  1.67,
+                  1.025
+                ],
+                "color": "e5edff",
+                "energy": 0.92,
+                "range": 4.7,
+                "shadow": false,
+                "size": 1.35,
+                "attenuation": 1.35
+              },
+              {
+                "at": [
+                  1.23,
+                  0.61,
+                  -1.19
+                ],
+                "color": "ffd7aa",
+                "energy": 0.38,
+                "range": 1.95,
+                "shadow": false,
+                "size": 0.62,
+                "attenuation": 1.35
+              },
+              {
+                "at": [
+                  1.315,
+                  2.383,
+                  -0.919
+                ],
+                "color": "ffdc9d",
+                "energy": 0.22,
+                "range": 1.32,
+                "shadow": false,
+                "size": 0.23,
+                "attenuation": 1.35
+              },
+              {
+                "at": [
+                  4.966,
+                  1.774,
+                  -0.659
+                ],
+                "color": "ffe2b3",
+                "energy": 0.14,
+                "range": 1.12,
+                "shadow": false,
+                "size": 0.2,
+                "attenuation": 1.35
+              },
+              {
+                "at": [
+                  1.467,
+                  2.735,
+                  1.174
+                ],
+                "color": "ffe0a9",
+                "energy": 0.24,
+                "range": 1.72,
+                "shadow": false,
+                "size": 0.33,
+                "attenuation": 1.35
+              }
+            ],
+            "env_defaults": {
+              "sun": [
+                -33,
+                202,
+                0
+              ],
+              "sun_color": "ffdfac",
+              "sun_energy": 1.7,
+              "ambient": 0.26,
+              "ambient_color": "c4cef9",
+              "ink": 1.0,
+              "ssao_radius": 0.25,
+              "ssao_intensity": 2.05,
+              "shadow_distance": 19.0,
+              "shadow_bias": 0.024,
+              "shadow_normal_bias": 0.24,
+              "light_angular_distance": 0.85,
+              "shadow_blur": 0.95,
+              "tonemap_white": 5.5,
+              "bloom_intensity": 0.12,
+              "glow_hdr_threshold": 1.65,
+              "glow_bloom": 0.0,
+              "sky_top": "4d99ed",
+              "sky_horizon": "ffdfb1",
+              "ground_horizon": "e1e8f3",
+              "sky_ground": "769fc6",
+              "sky_curve": 0.15,
+              "ground_curve": 0.1,
+              "background_energy_multiplier": 1.05,
+              "tonemap_exposure": 1.0,
+              "adjustment_contrast": 1.12,
+              "adjustment_saturation": 1.22,
+              "outline_color": "302443",
+              "reflect_sky": false,
+              "reflection_intensity": 0.65,
+              "tilt_shift_dof": false
+            },
+            "moods": {
+              "day": {
+                "elevation": null,
+                "sun_energy": null,
+                "sun_color": null,
+                "ambient": null,
+                "ambient_color": null,
+                "practical": 1.0,
+                "window": 1.0,
+                "emissive": 1.0,
+                "sky_top": null,
+                "sky_horizon": null,
+                "ground_horizon": null,
+                "sky_ground": null,
+                "background_energy": null,
+                "bloom_intensity": null,
+                "exposure": null,
+                "background": null,
+                "version": 1
+              },
+              "golden": {
+                "elevation": -15,
+                "sun_energy": 1.62,
+                "sun_color": "FFB36B",
+                "ambient": 0.34,
+                "ambient_color": "F1CCBE",
+                "practical": 1.18,
+                "window": 0.72,
+                "emissive": 1.1,
+                "sky_top": "6E79C8",
+                "sky_horizon": "FFAC69",
+                "ground_horizon": "E5B598",
+                "sky_ground": "846C81",
+                "background_energy": 0.92,
+                "bloom_intensity": 0.18,
+                "exposure": 1.0,
+                "background": null,
+                "version": 1
+              },
+              "night": {
+                "elevation": -24,
+                "sun_energy": 0.16,
+                "sun_color": "91B6F4",
+                "ambient": 0.26,
+                "ambient_color": "9BB4EA",
+                "practical": 1.65,
+                "window": 0.12,
+                "emissive": 1.35,
+                "sky_top": "101D43",
+                "sky_horizon": "384F83",
+                "ground_horizon": "354464",
+                "sky_ground": "18283F",
+                "background_energy": 0.35,
+                "bloom_intensity": 0.21,
+                "exposure": 1.08,
+                "background": null,
+                "version": 1
+              }
+            }
+          }
+        },
+        {
+          "slug": "cyber_bistro",
+          "label": "Cyberpunk Bistro",
+          "style_key": "endfield",
+          "default_mood": "night",
+          "accent": "#55ddff",
+          "glb": "assets/glb/bistro_cyber.glb",
+          "glb_bytes": 3614116,
+          "triangles": 84768,
+          "bounds_min": [
+            -2.648,
+            -0.11,
+            -2.427
+          ],
+          "bounds_max": [
+            5.272,
+            2.902,
+            6.524
+          ],
+          "poster": "assets/views/bistro/cyber_bistro_poster.webp",
+          "editable": [
+            "DiningArch",
+            "Tablecloth",
+            "DiningChair",
+            "NearChairTwo",
+            "NearChairThree",
+            "NearChairFour",
+            "NearChairFive",
+            "WindowChair",
+            "HearthChair",
+            "FarCenterChair",
+            "BookcaseChair",
+            "EndChair",
+            "HearthStove",
+            "BirdArtwork",
+            "MantelGarland",
+            "HorseArtwork",
+            "NeonTotem"
+          ],
+          "locked": [
+            "Floor",
+            "Ceiling",
+            "Walls",
+            "DiningTable",
+            "Fireplace",
+            "FireplaceMantel",
+            "Window",
+            "Curtains",
+            "PendantLight",
+            "BuiltInCupboard",
+            "Bookcase"
+          ],
+          "node_materials": {
+            "Floor": {
+              "shadow": true
+            },
+            "Ceiling": {
+              "shadow": true
+            },
+            "Walls": {
+              "shadow": true
+            },
+            "Cornice": {
+              "shadow": true
+            },
+            "DiningArch": {
+              "shadow": true
+            },
+            "DiningTable": {
+              "shadow": true
+            },
+            "Tablecloth": {
+              "shadow": true
+            },
+            "DiningChair": {
+              "shadow": true
+            },
+            "NearChairTwo": {
+              "shadow": true
+            },
+            "NearChairThree": {
+              "shadow": true
+            },
+            "NearChairFour": {
+              "shadow": true
+            },
+            "NearChairFive": {
+              "shadow": true
+            },
+            "WindowChair": {
+              "shadow": true
+            },
+            "HearthChair": {
+              "shadow": true
+            },
+            "FarCenterChair": {
+              "shadow": true
+            },
+            "BookcaseChair": {
+              "shadow": true
+            },
+            "EndChair": {
+              "shadow": true
+            },
+            "Fireplace": {
+              "shadow": true
+            },
+            "FireplaceMantel": {
+              "shadow": true
+            },
+            "HearthStove": {
+              "shadow": true
+            },
+            "BirdArtwork": {
+              "shadow": true
+            },
+            "BirdPictureLamp": {
+              "shadow": true
+            },
+            "MantelGarland": {
+              "shadow": true
+            },
+            "Window": {
+              "shadow": true
+            },
+            "WindowStocking": {
+              "shadow": true
+            },
+            "Curtains": {
+              "shadow": true
+            },
+            "PendantLight": {
+              "shadow": true
+            },
+            "BuiltInCupboard": {
+              "shadow": true
+            },
+            "Bookcase": {
+              "shadow": true
+            },
+            "HorseArtwork": {
+              "shadow": true
+            },
+            "HorsePictureLamp": {
+              "shadow": true
+            },
+            "IroningMat": {
+              "shadow": true
+            },
+            "SteamIron": {
+              "shadow": true
+            },
+            "SewingBasket": {
+              "shadow": true
+            },
+            "ThreadTray": {
+              "shadow": true
+            },
+            "NotionsJar": {
+              "shadow": true
+            },
+            "DrawstringBag": {
+              "shadow": true
+            },
+            "SewingPaper": {
+              "shadow": true
+            },
+            "Shears": {
+              "shadow": true
+            },
+            "TableBooks": {
+              "shadow": true
+            },
+            "FoldedFabrics": {
+              "shadow": true
+            },
+            "NeonTotem": {
+              "shadow": true
+            }
+          },
+          "lighting": {
+            "sun": [
+              -24.0,
+              -38.0,
+              0.0
+            ],
+            "sun_color": "91baff",
+            "sun_energy": 0.18,
+            "ambient": 0.23,
+            "ambient_color": "818bc8",
+            "sky_top": "070c20",
+            "sky_horizon": "292e59",
+            "ground_horizon": "241d39",
+            "sky_ground": "100f20",
+            "bloom_intensity": 0.38,
+            "shadow_tint": "17152f",
+            "outline_color": "0c1020",
+            "ink": 0.78,
+            "lights": [
+              {
+                "at": [
+                  1.467,
+                  2.485,
+                  1.174
+                ],
+                "color": "ffda99",
+                "energy": 1.18,
+                "range": 4.8,
+                "shadow": true,
+                "size": 0.42,
+                "attenuation": 1.35
+              },
+              {
+                "at": [
+                  -1.678,
+                  1.67,
+                  1.025
+                ],
+                "color": "e5edff",
+                "energy": 0.92,
+                "range": 4.7,
+                "shadow": false,
+                "size": 1.35,
+                "attenuation": 1.35
+              },
+              {
+                "at": [
+                  1.23,
+                  0.61,
+                  -1.19
+                ],
+                "color": "ffd7aa",
+                "energy": 0.38,
+                "range": 1.95,
+                "shadow": false,
+                "size": 0.62,
+                "attenuation": 1.35
+              },
+              {
+                "at": [
+                  1.315,
+                  2.383,
+                  -0.919
+                ],
+                "color": "ffdc9d",
+                "energy": 0.22,
+                "range": 1.32,
+                "shadow": false,
+                "size": 0.23,
+                "attenuation": 1.35
+              },
+              {
+                "at": [
+                  4.966,
+                  1.774,
+                  -0.659
+                ],
+                "color": "ffe2b3",
+                "energy": 0.14,
+                "range": 1.12,
+                "shadow": false,
+                "size": 0.2,
+                "attenuation": 1.35
+              },
+              {
+                "at": [
+                  1.467,
+                  2.735,
+                  1.174
+                ],
+                "color": "ffe0a9",
+                "energy": 0.24,
+                "range": 1.72,
+                "shadow": false,
+                "size": 0.33,
+                "attenuation": 1.35
+              }
+            ],
+            "env_defaults": {
+              "sun": [
+                -38,
+                202,
+                0
+              ],
+              "sun_color": "F1F4F6",
+              "sun_energy": 1.6,
+              "ambient": 0.38,
+              "ambient_color": "DCE5EA",
+              "ink": 0.3,
+              "ssao_radius": 0.2,
+              "ssao_intensity": 1.12,
+              "shadow_distance": 20.0,
+              "shadow_bias": 0.022,
+              "shadow_normal_bias": 0.22,
+              "light_angular_distance": 1.2,
+              "shadow_blur": 0.9,
+              "tonemap_white": 5.8,
+              "bloom_intensity": 0.065,
+              "glow_hdr_threshold": 1.8,
+              "glow_bloom": 0.0,
+              "sky_top": "7796AF",
+              "sky_horizon": "DCE6EB",
+              "ground_horizon": "B6C3CC",
+              "sky_ground": "82919A",
+              "sky_curve": 0.22,
+              "ground_curve": 0.16,
+              "background_energy_multiplier": 0.96,
+              "tonemap_exposure": 1.07,
+              "adjustment_contrast": 1.025,
+              "adjustment_saturation": 0.98,
+              "glow_hdr_scale": 0.55,
+              "glow_hdr_luminance_cap": 4.0,
+              "outline_color": "1E2B36",
+              "reflect_sky": true,
+              "reflection_intensity": 0.9,
+              "tilt_shift_dof": false
+            },
+            "moods": {
+              "day": {
+                "elevation": null,
+                "sun_energy": null,
+                "sun_color": null,
+                "ambient": null,
+                "ambient_color": null,
+                "practical": 1.0,
+                "window": 1.0,
+                "emissive": 1.0,
+                "sky_top": null,
+                "sky_horizon": null,
+                "ground_horizon": null,
+                "sky_ground": null,
+                "background_energy": null,
+                "bloom_intensity": null,
+                "exposure": null,
+                "background": null,
+                "version": 1
+              },
+              "golden": {
+                "elevation": -17,
+                "sun_energy": 1.22,
+                "sun_color": "FFC48B",
+                "ambient": 0.32,
+                "ambient_color": "DCCBC2",
+                "practical": 1.15,
+                "window": 0.65,
+                "emissive": 1.1,
+                "sky_top": "74849D",
+                "sky_horizon": "EFB183",
+                "ground_horizon": "BEA89A",
+                "sky_ground": "695F63",
+                "background_energy": 0.78,
+                "bloom_intensity": 0.085,
+                "exposure": 0.98,
+                "background": null,
+                "version": 1
+              },
+              "night": {
+                "elevation": -26,
+                "sun_energy": 0.12,
+                "sun_color": "8BB8F2",
+                "ambient": 0.28,
+                "ambient_color": "94B1D5",
+                "practical": 1.55,
+                "window": 0.1,
+                "emissive": 1.45,
+                "sky_top": "0D1A30",
+                "sky_horizon": "304864",
+                "ground_horizon": "273B50",
+                "sky_ground": "142334",
+                "background_energy": 0.28,
+                "bloom_intensity": 0.12,
+                "exposure": 1.07,
+                "background": null,
+                "version": 1
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

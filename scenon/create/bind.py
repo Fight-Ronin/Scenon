@@ -20,6 +20,19 @@ from .binding_rules import (
     effective_style, infer_style_hint, sanitize_uid, validate_contacts,
 )
 from .frame import verified_views
+from .walk_snap import (
+    PLAYER_RADIUS as PLAYER_RADIUS,
+    PLAYER_HEIGHT as PLAYER_HEIGHT,
+    _MIN_WALK as _MIN_WALK,
+    _walk_obstacle_bounds as _walk_obstacle_bounds,
+    _walk_bounds as _walk_bounds,
+    _walk_cells as _walk_cells,
+    _corners as _corners,
+    _diameter_pair as _diameter_pair,
+    _snap_boxes as _snap_boxes,
+    _nearest_walk_point as _nearest_walk_point,
+    snap_walk_task_to_free as snap_walk_task_to_free,
+)
 
 
 def _sample_depth_and_color(capture: Capture, frame: int, u: float, v: float):
@@ -353,9 +366,17 @@ def lift_binding(capture: Capture, observation: dict, raw_plan: dict, *, forced_
 
     start_xz, start_src = _lift_floor_pt(walk_raw.get("start"), fb_start)
     end_xz, end_src = _lift_floor_pt(walk_raw.get("end"), fb_end)
-    if math.hypot(end_xz[0] - start_xz[0], end_xz[1] - start_xz[1]) < 0.7:
+    if math.hypot(end_xz[0] - start_xz[0], end_xz[1] - start_xz[1]) < _MIN_WALK:
         start_xz, end_xz = fb_start, fb_end
         start_src = end_src = "camera_fallback"
+    start_xz, end_xz, start_snapped, end_snapped = snap_walk_task_to_free(
+        start_xz, end_xz, lifted_objects, observation["floor_bounds"],
+        camera_floor_path=observation.get("camera_floor_path"),
+        wall_planes=observation.get("wall_planes"), has_ceiling=observation.get("has_ceiling"))
+    if start_snapped:
+        start_src = "snapped_clear"
+    if end_snapped:
+        end_src = "snapped_clear"
 
     probe_raw = raw_plan.get("probe") if isinstance(raw_plan.get("probe"), dict) else {}
     raw_probe = str(probe_raw.get("uid", ""))

@@ -112,7 +112,7 @@ def _failed_relation_details(scene: Scene, failures: list[dict], binding: dict) 
 
 
 def _critique_prompt(diag: dict, spec: dict, binding: dict, style: str, round_idx: int,
-                     scene: Scene | None = None) -> str:
+                     scene: Scene | None = None, *, prior_rejected: list[dict] = ()) -> str:
     is_world = style in WORLD_STYLE_MAP
     missing_detail = [o for o in binding["objects"] if o["uid"] in set(diag["missing_bound"])]
     upsert_schema = (
@@ -154,6 +154,12 @@ def _critique_prompt(diag: dict, spec: dict, binding: dict, style: str, round_id
         bounds_block += (
             f"\n\nCeiling enclosure warning: overhead coverage is only {100.0 * ceil_cov:.2f}% of floor area. "
             "If Ceiling is editable, extend/upsert Ceiling across floor_bounds and close vertical soffits so sky never leaks indoors."
+        )
+    if prior_rejected:
+        bounds_block += (
+            "\n\nPreviously rejected edits (do NOT repeat these; try a smaller delta, "
+            "a lateral/different direction, or an upsert with a more compact footprint):\n"
+            f"{json.dumps(list(prior_rejected)[-12:], ensure_ascii=False)}"
         )
     return f"""You are Scenon's scene critic and repair author (Round {round_idx}, style={STYLES[style]}).
 Inspect the deterministic diagnosis below and propose 1 to 6 minimal, independent atomic edits to fix blocking defects.

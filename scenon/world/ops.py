@@ -12,8 +12,11 @@ from dataclasses import dataclass
 import numpy as np
 import trimesh
 
+from ..core.terrain import check_precision, terrain, validate_origin, validate_part
+
 _FIELDS = {
     "box": {"size"},
+    "terrain": {"size", "heights"},
     "rod": {"a", "b", "radius", "segments"},
     "revolve": {"profile", "segments"},
     "loft": {"rings", "segments"},
@@ -116,6 +119,8 @@ def _loft(p, segments):
 
 def _primitive(p):
     op = p["op"]
+    if op == "terrain":
+        return terrain(_ZERO, p.get("size"), p.get("heights"))
     if op == "box":
         size = _vector(p.get("size"), "size")
         if np.any(size <= 0):
@@ -160,6 +165,38 @@ class _Budget:
     faces: int = 2_000_000
 
 
+def _part_transforms(p):
+    """Compute the same bounded orbit and offset for validation and expansion."""
+    repeat = p.get("repeat", {"count": 1})
+    if not isinstance(repeat, dict) or repeat.keys() - {"count", "turn", "step"}:
+        raise ValueError("repeat expects count and optional turn, step")
+    count = _count(repeat.get("count"), "count")
+    turn = _number(repeat.get("turn", 0), "turn")
+    step = _vector(repeat.get("step", _ZERO), "step")
+    is_terrain = p["op"] == "terrain"
+    if is_terrain:
+        origin, *_ = validate_part(p, world=True)
+        rot = p.get("rot", _ZERO)
+    else:
+        origin = _vector(p.get("at", _ZERO), "at")
+        rot = _vector(p.get("rot", _ZERO), "rot")
+    placement = trimesh.transformations.euler_matrix(*np.deg2rad(rot), axes="sxyz")
+    placement[:3, 3] = origin
+    transforms = []
+    for i in range(count):
+        angle = i * turn
+        orbit = trimesh.transformations.rotation_matrix(np.deg2rad(angle), [0, 1, 0])
+        if is_terrain and angle % 90 == 0:
+            # An exact quarter turn must preserve origins on the inclusive bounds.
+            orbit = orbit.round()
+        transform = orbit @ placement
+        transform[:3, 3] += i * step
+        if is_terrain:
+            validate_origin(transform[:3, 3].tolist())
+        transforms.append(transform)
+    return transforms
+
+
 def _expand(p, index, budget, depth=0):
     if not isinstance(p, dict) or not isinstance(p.get("op"), str) or p["op"] not in _FIELDS:
         raise ValueError("unknown or missing geometry op")
@@ -169,18 +206,12 @@ def _expand(p, index, budget, depth=0):
     name = p.get("name", f"part_{index + 1:03d}")
     if not isinstance(name, str) or not name.strip() or len(name) > 128 or not name.isprintable():
         raise ValueError("name must be a nonempty printable string of at most 128 characters")
-    color = p.get("color", "#000000" if depth else None)
+    default_color = "#b8afa2" if p["op"] == "terrain" else None
+    color = p.get("color", "#000000" if depth else default_color)
     if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         raise ValueError("color must be #rrggbb")
-    repeat = p.get("repeat", {"count": 1})
-    if not isinstance(repeat, dict) or repeat.keys() - {"count", "turn", "step"}:
-        raise ValueError("repeat expects count and optional turn, step")
-    count = _count(repeat.get("count"), "count")
-    turn = np.deg2rad(_number(repeat.get("turn", 0), "turn"))
-    step = _vector(repeat.get("step", _ZERO), "step")
-    rot = np.deg2rad(_vector(p.get("rot", _ZERO), "rot"))
-    placement = trimesh.transformations.euler_matrix(*rot, axes="sxyz")
-    placement[:3, 3] = _vector(p.get("at", _ZERO), "at")
+    transforms = _part_transforms(p)
+    count = len(transforms)
     cuts = _rows(p.get("cut", []), "cut", 0)
     budget.instances -= count
     if depth > 4 or budget.instances < 0:
@@ -197,11 +228,11 @@ def _expand(p, index, budget, depth=0):
     budget.faces -= count * len(mesh.faces)
     if budget.faces < 0:
         raise ValueError("triangle budget exceeded")
-    for i in range(count):
-        transform = trimesh.transformations.rotation_matrix(i * turn, [0, 1, 0]) @ placement
-        transform[:3, 3] += i * step
+    for i, transform in enumerate(transforms):
         instance = mesh.copy().apply_transform(transform)
         _validate(instance)
+        if instance.metadata.get("terrain"):
+            check_precision(instance.triangles)
         yield (name if count == 1 else f"{name}_{i + 1:03d}", instance, color.lower())
 
 

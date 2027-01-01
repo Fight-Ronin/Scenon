@@ -7,6 +7,7 @@ import unicodedata
 
 import numpy as np
 
+from ..core.identifiers import sanitize_uid as sanitize_uid
 from ..core.styles import STYLES, textured_style
 
 STYLE_KEYS = tuple(STYLES)
@@ -33,17 +34,6 @@ VALID_RELATIONS = frozenset({"support", "contact", "attach"})
 
 def _is_floor_uid(uid: str) -> bool:
     return bool(_FLOOR_UID_RE.fullmatch(str(uid or "").strip()))
-
-
-def sanitize_uid(raw: str, fallback: str = "Obj") -> str:
-    """Coerce any label into a valid Scenon identifier [A-Za-z][A-Za-z0-9_]{0,40}."""
-    cleaned = re.sub(r"[^A-Za-z0-9_]+", "_", str(raw or "").strip()).strip("_")
-    if not cleaned or not cleaned[0].isalpha():
-        cleaned = f"{fallback}_{cleaned}" if cleaned else fallback
-    cleaned = cleaned[:40]
-    if cleaned.lower() in {"world", "room", "entry", "lightandair"}:
-        cleaned = f"Item_{cleaned}"
-    return cleaned
 
 
 def _is_finite_num(value) -> bool:

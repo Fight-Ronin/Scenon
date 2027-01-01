@@ -250,13 +250,27 @@ func xz(v):
 func floor_point(pair,y):
 	return Vector3(pair[0],y,pair[1])
 
+func terminal_status(travel, target, end_y, expected_y, blockers):
+	if blockers:
+		return "blocked"
+	if travel > target + .08:
+		return "overshoot"
+	if absf(end_y - expected_y) > .12:
+		return "wrong_elevation"
+	return "reached"
+
 func segment(id,a,b):
-	var delta=b-a
-	var direction=delta.normalized()
-	var target=delta.length()
+	var delta_xz = Vector3(b.x - a.x, 0.0, b.z - a.z)
+	var direction = delta_xz.normalized()
+	var target = delta_xz.length()
+	var end_y = a.y
+	var climbing = absf(b.y - a.y) > 0.05
 	if target <= .0001:
 		return {"id":id,"passed":false,"status":"empty route"}
 	var blockers=[]
+	var step_blockers=[]
+	var max_advance=0.
+	var assists=0
 	var travel=0.
 	var lateral=0.
 	var status="short"
@@ -271,9 +285,11 @@ func segment(id,a,b):
 	player.cam.look_at(player.cam.position+direction)
 	await physics_frame
 	# Settle at rest. Detect initial penetrations resolved by Godot.
-	var limit=int(ceil(target*60./1.55))+12
+	var scale = 1.5 if climbing or spec.has("min_walk_y") else 1.0
+	var limit = int(ceil(target*60./1.55*scale))+12
 	for i in range(-20,limit):
 		var move=Vector3.ZERO if i<0 else Vector3.FORWARD
+		var prior = player.walker.position
 		player.walk_step(1./60.,move)
 		ticks+=1
 		await physics_frame
@@ -281,28 +297,38 @@ func segment(id,a,b):
 			status="no_floor"
 			break
 		var body=player.walker
+		var advance = body.position - prior
+		max_advance = maxf(max_advance, Vector2(advance.x, advance.z).length())
+		if player.assisted_contact != null:
+			assists += 1
 		for c in body.get_slide_collision_count():
 			var contact=body.get_slide_collision(c)
-			if contact.get_normal().y<.70:
-				var uid=str(contact.get_collider().get_parent().get_parent().name)
+			for j in contact.get_collision_count():
+				if contact.get_normal(j).y >= player.FLOOR_Y or player.accepted_riser(c, j, contact):
+					continue
+				var uid=str(contact.get_collider(j).get_parent().get_parent().name)
 				if not blockers.has(uid):blockers.append(uid)
-		var offset=body.position-a
-		travel=offset.dot(direction)
-		lateral=maxf(lateral,absf(offset.dot(direction.cross(Vector3.UP))))
+				if player.assisted_contact != null and not step_blockers.has(uid):
+					step_blockers.append(uid)
+		end_y = body.position.y
+		var offset_xz = Vector3(body.position.x - a.x, 0.0, body.position.z - a.z)
+		travel = offset_xz.dot(direction)
+		lateral = maxf(lateral, absf(offset_xz.dot(direction.cross(Vector3.UP))))
 		if lateral>.04 or (i<0 and absf(travel)>.04):
 			status="deflected"
 			break
-		if i>=-1 and not body.is_on_floor():
+		if i>=-1 and not player.grounded():
 			status="no_floor"
 			break
 		if i>=0 and travel>=target-.0001:
-			status="reached"
+			status = terminal_status(travel, target, end_y, b.y, blockers)
 			break
 	if player.walker:player.walk_stop()
 	if status=="short" and blockers:status="blocked"
 	return {"id":id,"from":xz(a),"to":xz(b),"requested":target,"metres":travel,
+		"assists":assists,"step_blockers":step_blockers,"max_advance_m":max_advance,
 		"max_lateral_m":lateral,"ticks":ticks,"passed":status=="reached",
-		"status":status,"blockers":blockers}
+		"status":status,"blockers":blockers,"end_y":end_y}
 
 func walk_routes(config):
 	player.set_physics_process(false)
@@ -311,14 +337,17 @@ func walk_routes(config):
 	var heading=player.vec(p.at)-a
 	heading.y=0
 	var b=a+heading.normalized()*p.get("walk_m",2.5)
+	var routes=config.get("routes",[])
+	var floor_y = a.y - .035
+	b.y = p.get("spawn_end_y", floor_y)
 	var rows=report.routes
 	rows.append(await segment("spawn",a,b))
-	var routes=config.get("routes",[])
 	if routes.is_empty():
-		rows.append(await segment("return",b,a))
+		rows.append(await segment("return",b,floor_point(xz(a), floor_y)))
 	for spec in routes:
-		var start=floor_point(spec.get("from",xz(a)),a.y)
-		rows.append(await segment(spec.id,start,floor_point(spec.to,a.y)))
+		var start = floor_point(spec.get("from", xz(a)), spec.get("from_y", a.y))
+		var end = floor_point(spec.to, spec.get("to_y", floor_y))
+		rows.append(await segment(spec.id, start, end))
 	for row in rows:
 		expect(row.passed, "Route failed " + JSON.stringify(row))
 	return true

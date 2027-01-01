@@ -10,6 +10,21 @@ uniform vec3 key = vec3(1.,.84,.58);
 uniform vec3 pen = vec3(.072,.048,.147);
 void vertex(){POSITION=vec4(VERTEX.xy,1.,1.);}
 uniform float graphic;
+uniform bool outdoor_horizon = false;
+float paper_hash(vec2 p){
+ vec3 v=fract(p.xyx*vec3(.1031,.103,.0973));
+ v+=dot(v,v.yzx+33.33);
+ return fract((v.x+v.y)*v.z);
+}
+vec3 paper_grain(vec2 frag_px){
+ // Horizontally soften the fibers but keep a fine, fixed tooth at pixel scale.
+ vec2 p=frag_px*.65;
+ vec2 cell=floor(p);
+ float fiber=mix(paper_hash(cell),paper_hash(cell+vec2(1.,0.)),smoothstep(0.,1.,fract(p.x)));
+ float tooth=mix(fiber,paper_hash(frag_px),.38);
+ vec3 cream=mix(vec3(1.),vec3(1.0,0.97,0.91),.12);
+ return cream*(1.0+0.028*(2.*tooth-1.));
+}
 float value(vec3 c){return dot(c,vec3(.25,.64,.11));}
 float eye_depth(vec2 p,mat4 ip){
  vec4 pos=ip*vec4(p*2.-1.,textureLod(depth,p,0.).r,1.);
@@ -27,7 +42,7 @@ vec3 painted(vec3 c, vec3 n){
  float width=clamp(.64*fwidth(u),.14,.49);
  float tier=(floor(u)+smoothstep(.5-width,.5+width,fract(u)))/tiers;
  float tone=mix(y*1.055,tier,(.52+.24*graphic)*simplify);
- tone+=graphic*.22*(tone-.48);
+ if(graphic > 0.0) tone+=graphic*.22*(tone-.48);
  vec3 hue=(v-y)*1.28;
  float shadow=1.-smoothstep(.16,.70,y);
  vec3 dark=shade*shadow*(.28+.15*n.y);
@@ -60,12 +75,16 @@ void fragment(){
  }
  vec3 rgb=painted(mix(c,mean*.25,.32*simplify*(1.-contour)),mat3(INV_VIEW_MATRIX)*n);
  float far_fade=1.-.56*smoothstep(3.,11.,z);
+ if(outdoor_horizon) far_fade*=1.-smoothstep(45.,95.,z);
  float stroke=max(contour*.93,max(.39*crease,.25*seam))*far_fade;
  stroke+=graphic*.32*max(crease,seam)*far_fade;
  float haze=.12*smoothstep(3.3,13.,z);
  rgb=mix(rgb,vec3(.71,.73,.9),haze);
  vec3 mark=pen*(1.-.58*graphic)+rgb*mix(.17,.04,graphic);
  rgb=mix(rgb,mark,min(1.,ink*stroke));
+ if(graphic > 0.5){
+   rgb*=paper_grain(floor(FRAGCOORD.xy));
+ }
  ALBEDO=rgb*rgb+max(vec3(0.),c-1.2)*.55;
  ALPHA=1.;
 }

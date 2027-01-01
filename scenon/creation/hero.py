@@ -9,9 +9,12 @@ from types import MappingProxyType
 
 import numpy as np
 from PIL import Image
+from scipy.spatial import ConvexHull, QhullError
 from scipy.spatial.transform import Rotation
+import trimesh
 
 from ..core.glb import accessor_layout, array, embedded_image, load_glb
+from ..core.placement import center_of_mass_3d
 from ..style.packs import PACKS, handpainted
 
 DEFAULT_HERO_STYLE = "genshin"
@@ -221,42 +224,288 @@ def _decode(raw):
     return surfaces, doc["asset"].get("extras", {})
 
 
-def fit_asset(raw, target, *, entry=None, offset=(0,0,0)):
-    """Normalize in asset space. The approved envelope and its base precede authored yaw."""
+_AXIS_VECTORS = {sign+axis: d*np.eye(3)[i] for i, axis in enumerate("XYZ") for sign, d in [("+", 1.0), ("-", -1.0)]}
+_BASE_NORM_KEYS = frozenset({"basis", "pivot", "uniform_scale", "axis_correction", "span_xyz", "offset"})
+_CLOUD_OVERRIDE_KEYS = frozenset({"contain_only", "level_base", "front_override"})
+
+
+def _check_finite_vec3(value, name: str, *, positive: bool = False) -> np.ndarray:
+    if isinstance(value, (str, bytes)) or not hasattr(value, "__len__") or len(value) != 3:
+        raise ValueError(f"Invalid hero {name}")
+    if any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating)) for v in value):
+        raise ValueError(f"Invalid scalar in hero {name}")
+    arr = np.asarray(value, float)
+    if arr.shape != (3,) or not np.isfinite(arr).all() or (positive and float(arr.min()) <= 0.0):
+        raise ValueError(f"Invalid hero {name}")
+    return arr
+
+
+def _has_bool(obj) -> bool:
+    if isinstance(obj, (bool, np.bool_)):
+        return True
+    if isinstance(obj, (list, tuple)):
+        return any(_has_bool(v) for v in obj)
+    return False
+
+
+def _support_stability(hv: np.ndarray, com: np.ndarray, u: np.ndarray, tol: float) -> tuple[float, float] | None:
+    """Return (support_area, com_margin) if com projects strictly inside u's resting polygon."""
+    proj_h = hv @ u
+    on_plane = hv[proj_h <= float(proj_h.min()) + tol]
+    if len(on_plane) < 3:
+        return None
+    ref = np.array([1.0, 0.0, 0.0]) if abs(u[0]) < 0.9 else np.array([0.0, 0.0, 1.0])
+    ax = np.cross(u, ref)
+    ax /= np.linalg.norm(ax)
+    basis2 = np.stack([ax, np.cross(u, ax)])
+    try:
+        poly = ConvexHull(on_plane @ basis2.T)
+    except QhullError:
+        return None
+    margin = float(-np.max(poly.equations[:, :2] @ (com @ basis2.T) + poly.equations[:, 2]))
+    return (float(poly.volume), margin) if margin > 0.0 else None
+
+
+def _stable_up(points: np.ndarray, up: np.ndarray, max_tilt_deg: float = 15.0) -> np.ndarray:
+    """Return the most stable lower-hull resting normal within max_tilt_deg of up."""
+    if not len(points) or len(points) % 3 or not np.isfinite(points).all():
+        return up
+    span = float(np.ptp(points, axis=0).max())
+    if not (span > 1e-6):
+        return up
+    mesh = trimesh.Trimesh(points, np.arange(len(points)).reshape(-1, 3), process=False)
+    com = center_of_mass_3d(mesh)
+    if com is None or not np.isfinite(com).all():
+        return up
+    try:
+        hull = ConvexHull(points)
+    except QhullError:
+        return up
+    hv = hull.points[hull.vertices]
+    tol = max(1e-4, 0.002 * span)
+    if _support_stability(hv, com, up, tol) is not None:
+        return up
+    cand_up = -hull.equations[:, :3]
+    aligned = np.flatnonzero((cand_up @ up) >= float(np.cos(np.radians(max_tilt_deg))))
+    if not len(aligned):
+        return up
+    # Group nearly coplanar facets by 0.01-rounded normal and cap smooth hulls deterministically.
+    buckets = {}
+    for fi in aligned:
+        u = cand_up[fi]
+        key = tuple(np.round(u, 2))
+        if key not in buckets:
+            buckets[key] = [1, u]
+        else:
+            buckets[key][0] += 1
+    ranked = sorted(buckets.items(), key=lambda item: (-item[1][0], item[0]))[:64]
+    best_up, best_score = up, (-1.0, -1.0)
+    for _, (_, u) in ranked:
+        u_unit = u / np.linalg.norm(u)
+        score = _support_stability(hv, com, u_unit, tol)
+        if score is not None and score > best_score:
+            best_score = score
+            best_up = u_unit
+    return best_up
+
+
+@lru_cache(maxsize=12)
+def _cached_stable_up(raw: bytes, up_name: str) -> tuple[float, float, float]:
+    surfaces, _ = _decode(raw)
+    raw_points = np.vstack([a["POSITION"] for a, _, _ in surfaces])
+    u = _stable_up(raw_points, _AXIS_VECTORS[up_name])
+    return (float(u[0]), float(u[1]), float(u[2]))
+
+
+def _resolve_axes(raw, *, entry=None, level_base=False, front_override=None):
     surfaces, extras = _decode(raw)
     if entry is not None and "front" in entry and "front" in extras and entry["front"] != extras["front"]:
         raise ValueError("Conflicting hero front declarations")
+    if entry is not None and (level_base or front_override is not None):
+        raise ValueError("Indexed hero does not allow orientation overrides")
     axes = {**extras, **(entry or {})}
-    vectors = {sign+axis: d*np.eye(3)[i] for i,axis in enumerate("XYZ") for sign,d in [("+",1),("-", -1)]}
-    up, front = vectors.get(axes.get("up")), vectors.get(axes.get("front"))
+    if front_override is not None:
+        if not isinstance(front_override, str) or front_override not in _AXIS_VECTORS:
+            raise ValueError("Invalid hero front override")
+        axes["front"] = front_override
+    up_name, front_name = axes.get("up"), axes.get("front")
+    up, front = _AXIS_VECTORS.get(up_name), _AXIS_VECTORS.get(front_name)
     if up is None or front is None or up @ front:
         raise ValueError("Missing or ambiguous hero up/front")
     metres = {"m": 1., "cm": .01, "mm": .001}.get(axes.get("units", "m"))
     if metres is None:
         raise ValueError("Unknown hero units")
-    basis = np.array([np.cross(front, up), up, -front]) * metres
-    points = np.vstack([a["POSITION"] for a,_,_ in surfaces]) @ basis.T
+    raw_points = np.vstack([a["POSITION"] for a, _, _ in surfaces])
+    if level_base:
+        up_eff = np.asarray(_cached_stable_up(raw, up_name), float)
+    else:
+        up_eff = up
+    front_eff = front - float(front @ up_eff) * up_eff
+    norm_f = float(np.linalg.norm(front_eff))
+    if not (norm_f > 1e-6):
+        raise ValueError("Degenerate hero front after leveling")
+    front_eff = front_eff / norm_f
+    basis = np.array([np.cross(front_eff, up_eff), up_eff, -front_eff]) * metres
+    return raw_points, basis, axes
+
+
+def cardinal_fronts(raw, target, *, level_base=True) -> list[str]:
+    """Order the four cardinal horizontal fronts by best aspect match to target."""
+    target_arr = _check_finite_vec3(target, "target", positive=True)
+    raw_points, _, axes = _resolve_axes(raw, level_base=level_base)
+    up = _AXIS_VECTORS[axes["up"]]
+    declared = axes["front"]
+    candidates = [name for name, vec in _AXIS_VECTORS.items() if abs(float(vec @ up)) < 1e-6]
+    scored = []
+    for name in candidates:
+        _, basis, _ = _resolve_axes(raw, level_base=level_base, front_override=name)
+        pts = raw_points @ basis.T
+        span = pts.max(0) - pts.min(0)
+        ratios = target_arr / np.maximum(span, 1e-6)
+        spread = float(ratios.max() / max(float(ratios.min()), 1e-6))
+        scored.append((round(spread, 4), 0 if name == declared else 1, name))
+    scored.sort()
+    return [name for _, _, name in scored]
+
+
+def fit_asset(raw, target, *, entry=None, offset=(0,0,0), allow_uniform_fallback=False, contain_only=False,
+              level_base=False, front_override=None):
+    """Normalize in asset space. The approved envelope and its base precede authored yaw."""
+    target = _check_finite_vec3(target, "target", positive=True)
+    offset_arr = _check_finite_vec3(offset, "offset")
+    if contain_only and (not allow_uniform_fallback or entry is not None):
+        raise ValueError("contain_only requires cloud uniform fallback")
+    raw_points, basis, _ = _resolve_axes(raw, entry=entry, level_base=level_base, front_override=front_override)
+    points = raw_points @ basis.T
     lo, hi = points.min(0), points.max(0)
     span = hi-lo
-    target = np.asarray(target, float)
-    if (target.shape != (3,) or not np.isfinite([target, span]).all()
-            or min(span) < 1e-6 or min(target) <= 0):
+    if not np.isfinite(span).all() or min(span) < 1e-6:
         raise ValueError("Invalid or collapsed hero span")
     if np.linalg.matrix_rank(points-points.mean(0)) < 3:
         raise ValueError("Collapsed hero volume")
     if entry is not None and not np.allclose(span, entry["span_xyz"], atol=1e-5, rtol=1e-5):
         raise ValueError("Indexed span differs from actual bounds")
     ratios = target/span
-    # Minimax relative correction. Exact fit when all three ratios fit the band.
-    scale = float((ratios.min()+ratios.max())*.5)
-    correction = np.clip(ratios/scale, .9, 1.1)
-    fitted = span*scale*correction
-    if np.any(abs(fitted/target-1) > .10000001):
-        raise ValueError("Aspect ratio exceeds 10% fit tolerance")
+    if contain_only:
+        if float(ratios.max() / ratios.min()) > 2.2:
+            raise ValueError("Aspect ratio exceeds 10% fit tolerance")
+        scale = float(ratios.min())
+        while scale > 0.0 and np.any(span * scale > target):
+            scale = float(np.nextafter(scale, 0.0))
+        correction = np.ones(3)
+        fitted = span * scale
+        if not (scale > 0.0) or np.any(fitted > target):
+            raise ValueError("Contained hero exceeds target envelope")
+    else:
+        # Minimax relative correction. Exact fit when all three ratios fit the band.
+        scale = float((ratios.min()+ratios.max())*.5)
+        correction = np.clip(ratios/scale, .9, 1.1)
+        fitted = span*scale*correction
+        if np.any(abs(fitted/target-1) > .10000001):
+            if not allow_uniform_fallback or entry is not None or float(ratios.max() / ratios.min()) > 2.2:
+                raise ValueError("Aspect ratio exceeds 10% fit tolerance")
+            # Preserve authentic generated proportions without squashing into a rough draft box.
+            height_scale = float(target[1] / span[1])
+            xz_ratio = (span[::2] * height_scale) / target[::2]
+            scale = height_scale if np.all((xz_ratio >= .45) & (xz_ratio <= 2.2)) else float(ratios.min())
+            correction = np.ones(3)
+            fitted = span * scale
     pivot = (lo+hi)/2
     pivot[1] = lo[1]
     return dict(basis=basis.tolist(), pivot=pivot.tolist(), uniform_scale=scale,
-                axis_correction=correction.tolist(), span_xyz=fitted.tolist(), offset=list(map(float,offset)))
+                axis_correction=correction.tolist(), span_xyz=fitted.tolist(), offset=offset_arr.tolist())
+
+
+def cloud_fit_candidates(raw, target, offset):
+    """Yield unique canonical normalization dicts for a cloud hero (default first, then contained/leveled)."""
+    seen = set()
+
+    def _emit(contain_only=False, level_base=False, front_opt=None):
+        norm = fit_asset(raw, target, offset=offset, allow_uniform_fallback=True,
+                         contain_only=contain_only, level_base=level_base, front_override=front_opt)
+        sig = _canonical_json(norm)
+        if sig in seen:
+            return None
+        seen.add(sig)
+        extra = {k: v for k, v in (("contain_only", contain_only), ("level_base", level_base),
+                                   ("front_override", front_opt)) if v}
+        return dict(norm, **extra) if extra else norm
+
+    for contain_only in (False, True):
+        try:
+            cand = _emit(contain_only=contain_only)
+        except ValueError:
+            cand = None
+        if cand is not None:
+            yield cand
+    fronts = cardinal_fronts(raw, target, level_base=True)
+    for contain_only in (False, True):
+        for front_opt in fronts:
+            try:
+                cand = _emit(contain_only=contain_only, level_base=True, front_opt=front_opt)
+            except ValueError:
+                cand = None
+            if cand is not None:
+                yield cand
+
+
+def _canonical_json(data) -> str:
+    return json.dumps(data, sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+
+def verify_normalization(raw, pin: dict, *, entry=None, expected_target=None, expected_offset=None):
+    """Fail-closed verification of a pinned asset normalization against raw bytes and spec envelope."""
+    fit = pin.get("normalization")
+    if not isinstance(fit, dict):
+        raise ValueError("Missing hero normalization")
+    is_cloud = pin.get("route") == "cloud_concept_3d"
+    allowed = _BASE_NORM_KEYS | (_CLOUD_OVERRIDE_KEYS if is_cloud else frozenset())
+    extra = set(fit) - _BASE_NORM_KEYS
+    if not _BASE_NORM_KEYS <= fit.keys() or not set(fit) <= allowed:
+        raise ValueError(f"Unsupported normalization keys on {pin.get('route')} asset")
+    for k in _BASE_NORM_KEYS:
+        if _has_bool(fit[k]):
+            raise ValueError(f"Invalid boolean in normalization field {k}")
+    target = _check_finite_vec3(pin.get("target_span_xyz"), "target_span_xyz", positive=True)
+    offset = _check_finite_vec3(fit["offset"], "offset")
+    if expected_target is not None and not np.allclose(target, expected_target, atol=2e-6, rtol=0.0):
+        raise ValueError("Pinned target_span_xyz disagrees with spec envelope")
+    if expected_offset is not None and not np.allclose(offset, expected_offset, atol=2e-6, rtol=0.0):
+        raise ValueError("Pinned normalization offset disagrees with spec envelope")
+    contain_only = False
+    level_base = False
+    front_override = None
+    if extra:
+        if "contain_only" in fit:
+            if fit["contain_only"] is not True:
+                raise ValueError("Non-canonical contain_only override")
+            contain_only = True
+        if "level_base" in fit or "front_override" in fit:
+            if fit.get("level_base") is not True or not isinstance(fit.get("front_override"), str):
+                raise ValueError("Non-canonical level_base/front_override combination")
+            level_base = True
+            front_override = fit["front_override"]
+    expected_fit = {k: fit[k] for k in _BASE_NORM_KEYS}
+    recomputed = fit_asset(raw, target, entry=entry, offset=offset, allow_uniform_fallback=is_cloud,
+                           contain_only=contain_only, level_base=level_base, front_override=front_override)
+    if _canonical_json(recomputed) != _canonical_json(expected_fit):
+        raise ValueError("Changed normalization")
+    if contain_only:
+        try:
+            unconstrained = fit_asset(raw, target, entry=entry, offset=offset, allow_uniform_fallback=True,
+                                      contain_only=False, level_base=level_base, front_override=front_override)
+        except ValueError:
+            unconstrained = None
+        if unconstrained is not None and _canonical_json(unconstrained) == _canonical_json(recomputed):
+            raise ValueError("Ineffective contain_only override")
+    if level_base:
+        try:
+            default_fit = fit_asset(raw, target, entry=entry, offset=offset, allow_uniform_fallback=True,
+                                    contain_only=contain_only, level_base=False, front_override=None)
+        except ValueError:
+            default_fit = None
+        if default_fit is not None and _canonical_json(default_fit) == _canonical_json(recomputed):
+            raise ValueError("Ineffective level_base override")
 
 
 def placed_surfaces(raw, normalization, transform):

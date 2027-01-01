@@ -7,9 +7,12 @@ from shutil import copyfile
 import numpy as np
 import trimesh
 
+from ..core.atmosphere import ATMOSPHERE_PRESETS, INTERACTION_KINDS
 from ..core.json_io import read, write
 from ..core.scene import Scene
+from ..core.style_spec import _ID as THEME_ID
 from ..core.styles import MOODS, WORLD_STYLE_MAP as WORLD, textured_style
+from ..core.walk_surfaces import walkable_uid
 from .textures import validate_texture_style
 
 # Frozen IDs from untagged 8.5 exports. Unknown and imported materials carry
@@ -21,8 +24,10 @@ _LEGACY_MATERIALS = {
                  "anodized_slate", "technical_polymer", "ceramic_panel", "synthetic_moss"},
 }
 
+HORIZON_TILE_MIN, HORIZON_TILE_MAX = .05, 50.
+
 FIELDS = set("""views player routes editable locked probe relations lights size sun sun_energy sun_color
-                mood interior_bounds reflection_probe
+                mood theme_id style_spec_sha256 interior_bounds reflection_probe outdoor_horizon atmosphere interactions
                 ambient ambient_color background filmic sun_shadow shadow_distance far ink simplify
                 window_glow intent notes sky_top sky_horizon ground_horizon sky_ground bloom_intensity shadow_tint outline_color""".split())
 
@@ -55,9 +60,15 @@ def world_settings(folder):
     return out
 
 
+def _finite(x):
+    try:
+        return type(x) in (float, int) and math.isfinite(x)
+    except OverflowError:
+        return False
+
+
 def vector(v, size=3):
-    if not isinstance(v, list) or len(v) != size or not all(
-            type(x) in (float, int) and math.isfinite(x) for x in v):
+    if not isinstance(v, list) or len(v) != size or not all(map(_finite, v)):
         raise ValueError(f"Expected {size} finite numbers, got {v}")
     return v
 
@@ -69,13 +80,116 @@ def validate_interior_bounds(bounds):
     return bounds
 
 
+def validate_outdoor_horizon(cfg):
+    required = {"center_xz", "safe_radius", "floor_y", "ground_color", "tile_m", "sky_ambient"}
+    optional = {"source_part"}
+    if not isinstance(cfg, dict) or not (required <= cfg.keys() <= (required | optional)):
+        raise ValueError("Invalid outdoor_horizon fields")
+    if "source_part" in cfg:
+        value = cfg["source_part"]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Invalid outdoor_horizon source_part")
+    if not all(abs(c) <= 10000.0 for c in vector(cfg["center_xz"], 2)):
+        raise ValueError("Invalid outdoor_horizon center_xz range")
+    for key, lo, hi in (("safe_radius", 2., 200.), ("floor_y", -1., 1.), ("sky_ambient", 0., 1.)):
+        value = cfg[key]
+        if type(value) not in (int, float) or not lo <= value <= hi:
+            raise ValueError(f"Invalid outdoor_horizon {key}")
+    if not all(HORIZON_TILE_MIN <= t <= HORIZON_TILE_MAX for t in vector(cfg["tile_m"], 2)):
+        raise ValueError("Invalid outdoor_horizon tile_m")
+    color = cfg["ground_color"]
+    if not isinstance(color, str) or not re.fullmatch("#?[0-9a-fA-F]{6}", color):
+        raise ValueError("Invalid outdoor_horizon ground_color")
+
+
+def validate_atmosphere(cfg):
+    required = {"preset", "density", "color", "secondary_color", "wind", "flicker", "bounds"}
+    if not isinstance(cfg, dict) or not required <= cfg.keys() <= required | {"audio", "outdoor"}:
+        raise ValueError("Invalid atmosphere fields")
+    if not isinstance(cfg["preset"], str) or cfg["preset"] not in ATMOSPHERE_PRESETS:
+        raise ValueError("Invalid atmosphere preset")
+    for key in ("audio", "outdoor"):
+        if type(cfg.get(key, False)) is not bool:
+            raise ValueError(f"Invalid atmosphere {key}")
+    for key in ("density", "wind", "flicker"):
+        if not _finite(cfg[key]) or not 0 <= cfg[key] <= (2 if key == "density" else 1):
+            raise ValueError(f"Invalid atmosphere {key}")
+    for key in ("color", "secondary_color"):
+        if not isinstance(cfg[key], str) or not re.fullmatch("#[0-9a-fA-F]{6}", cfg[key]):
+            raise ValueError(f"Invalid atmosphere {key}")
+    bounds = vector(cfg["bounds"], 6)
+    if not all(abs(c) <= 10000.0 for c in bounds):
+        raise ValueError("Invalid atmosphere bounds range")
+    x0, x1, y0, y1, z0, z1 = bounds
+    if not (1 <= x1-x0 <= 200 and 1.5 <= y1-y0 <= 40 and 1 <= z1-z0 <= 200):
+        raise ValueError("Invalid atmosphere bounds")
+
+
+def _nonblank(value, limit):
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= limit
+
+
+def validate_interactions(rows, ids, lights, locked=()):
+    if not isinstance(rows, list):
+        raise ValueError("Expected a list of interactions")
+    fields = {"lamp": {"light_indices"}, "seat": {"seat_pos", "face_dir"},
+              "door": {"hinge_offset", "open_deg"}, "inspect": {"caption"}}
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Expected an interaction object")
+        uid, kind = row.get("uid"), row.get("kind")
+        if not isinstance(uid, str) or uid not in ids or uid in seen:
+            raise ValueError("Unknown or duplicate interaction uid")
+        if uid in locked:
+            raise ValueError(f"Invalid interaction on locked object {uid}")
+        seen.add(uid)
+        if not isinstance(kind, str) or kind not in INTERACTION_KINDS:
+            raise ValueError("Invalid interaction kind")
+        if row.keys() != {"uid", "kind", "label"} | fields[kind] or not _nonblank(row["label"], 80):
+            raise ValueError(f"Invalid {kind} fields or label")
+        if kind == "lamp":
+            indices = row["light_indices"]
+            if (not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(lights) for i in indices)
+                    or len(set(indices)) != len(indices)):
+                raise ValueError("Invalid lamp light_indices")
+        elif kind == "seat":
+            vector(row["seat_pos"])
+            if not any(vector(row["face_dir"])):
+                raise ValueError("Invalid seat face_dir")
+        elif kind == "door":
+            vector(row["hinge_offset"])
+            angle = row["open_deg"]
+            if not _finite(angle) or not 0 < abs(angle) <= 170:
+                raise ValueError("Invalid door open_deg")
+        elif not _nonblank(row["caption"], 240):
+            raise ValueError("Invalid inspect caption")
+
+
 def validate(config, ids):
+    if "theme_id" in config:
+        theme_id = config["theme_id"]
+        if not isinstance(theme_id, str) or not THEME_ID.fullmatch(theme_id):
+            raise ValueError("Invalid theme_id")
+    if "style_spec_sha256" in config:
+        digest = config["style_spec_sha256"]
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+            raise ValueError("Invalid style_spec_sha256")
+    if "atmosphere" in config:
+        validate_atmosphere(config["atmosphere"])
+    if "interactions" in config:
+        locked = set(config.get("locked", ()))
+        validate_interactions(config["interactions"], ids, config.get("lights", []), locked=locked)
     if "mood" in config and config["mood"] not in ("day", "golden", "night"):
         raise ValueError("Invalid mood")
     if "interior_bounds" in config:
         validate_interior_bounds(config["interior_bounds"])
     if type(config.get("reflection_probe", False)) is not bool:
         raise ValueError("Invalid reflection_probe")
+    if "outdoor_horizon" in config:
+        if config.get("reflection_probe"):
+            raise ValueError("reflection_probe cannot be used with outdoor_horizon")
+        validate_outdoor_horizon(config["outdoor_horizon"])
     if config.get("reflection_probe") and "interior_bounds" not in config:
         raise ValueError("reflection_probe requires interior_bounds")
     for key in ("sky_top", "sky_horizon", "ground_horizon", "sky_ground", "shadow_tint", "outline_color"):
@@ -97,12 +211,20 @@ def validate(config, ids):
     feet, at = vector(p["feet"]), vector(p["at"])
     if feet[::2] == at[::2] or not p["height"] >= 2 * p["radius"] > 0 or not p["walk_m"] > 0:
         raise ValueError("Invalid player height, radius or walk")
+    if any(k in p and not _finite(p[k]) for k in ("min_walk_y", "spawn_end_y")):
+        raise ValueError("Invalid player elevation")
+    elevations = [feet[1], p.get("spawn_end_y", feet[1])]
     names = {"spawn"}
     for r in config["routes"]:
+        if any(k in r and not _finite(r[k]) for k in ("from_y", "to_y")):
+            raise ValueError("Invalid route elevation")
         if (not isinstance(r["id"], str) or not r["id"] or r["id"] in names
                 or vector(r.get("from", feet[::2]), 2) == vector(r["to"], 2)):
             raise ValueError("Invalid route or repeated ID")
         names.add(r["id"])
+        elevations.extend(r[k] for k in ("from_y", "to_y") if k in r)
+    if "min_walk_y" in p and not -2200. <= p["min_walk_y"] <= min(elevations) - .5:
+        raise ValueError("Invalid min_walk_y")
     for key in ("editable", "locked"):
         rows = config[key]
         if not isinstance(rows, list) or len(set(rows)) != len(rows) or set(rows) - ids:
@@ -166,6 +288,9 @@ def prepare(source, target, style, settings=None):
         opts.update(world_settings(root.parent / "effective"))
     if settings:
         overrides = read(settings)
+        # Checkpoint opt-in metadata. Runtime behavior comes from the derived settings.
+        if type(overrides.pop("alive", False)) is not bool:
+            raise ValueError("Expected boolean alive setting")
         if set(overrides) - FIELDS:
             raise ValueError(f"Unknown delivery settings: {sorted(set(overrides) - FIELDS)}")
         opts.update(overrides)
@@ -194,5 +319,6 @@ def prepare(source, target, style, settings=None):
         parts.update({name: part.material for name, part in obj.parts.items()})
     if textured_style(style):
         opts["texture_manifest"] = scene.settings.get("texture_manifest")
+    opts["walk_surfaces"] = [u for u, obj in scene.instances.items() if obj.collision and walkable_uid(u)]
     return scene, dict(opts, style=style, objects=objects, parts=parts, triangles=scene.triangles), [
         target / name for name in files if name.endswith(".glb")]

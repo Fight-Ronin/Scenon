@@ -39,6 +39,7 @@ class EnvironmentDefaults:
     outline_color: str | None = None
     reflect_sky: bool = False
     reflection_intensity: float | None = None
+    tilt_shift_dof: bool = False
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ class StyleProfile:
     bundled_hero_style: str | None = None
     cloud_heroes: bool = False
     bundled_hero_library: str | None = None
+    emission_model: str = "facet"
 
 
 # Declaration order is also the CLI choice order.
@@ -72,6 +74,7 @@ PROFILES: dict[str, StyleProfile] = {
             "lowpoly", "Low Poly", "LOW POLY", "#8fd4a4", world_style="LowPoly",
             textured=False, strict_gates=False, policy_version=3,
             surface_shader="facets.gdshader", contour_shader=None, shadow_tint=None, default_pattern=1,
+            env_defaults=EnvironmentDefaults(tilt_shift_dof=True),
         ),
         StyleProfile(
             "voxel", "Voxel", "VOXEL", "#f2b35e", world_style="Voxel",
@@ -93,6 +96,7 @@ PROFILES: dict[str, StyleProfile] = {
             "genshin", "Anime · Genshin", "ANIME  /  GENSHIN", "#77d9e8", world_style=None,
             textured=True, strict_gates=True, policy_version=4,
             surface_shader="genshin_stylized.gdshader", contour_shader="genshin_contour.gdshader",
+            emission_model="additive",
             shadow_tint="888ac8", default_ink=.76, cloud_heroes=True, bundled_hero_library="hero_library",
             env_defaults=EnvironmentDefaults(
                 sun=(-33, 202, 0), sun_color="ffdfac", sun_energy=1.70, ambient=.26, ambient_color="c4cef9",
@@ -109,6 +113,7 @@ PROFILES: dict[str, StyleProfile] = {
             "endfield", "Anime · Endfield", "ANIME  /  ENDFIELD", "#b7cddd", world_style=None,
             textured=True, strict_gates=True, policy_version=5,
             surface_shader="endfield_pbr.gdshader", contour_shader="genshin_contour.gdshader",
+            emission_model="factor",
             shadow_tint="758BA1", style_only_shader=True, default_ink=.30, uppercase_lighting=True,
             bundled_hero_library="endfield_hero_library", cloud_heroes=True,
             env_defaults=EnvironmentDefaults(
@@ -137,10 +142,12 @@ def runtime_profile(style: str, *, mood_runtime: bool = False) -> dict:
     """Return an independent, JSON-ready snapshot for a single registered style."""
     p = get_profile(style)
     env = {name: value for name, value in asdict(p.env_defaults).items() if value is not None}
+    if not p.env_defaults.tilt_shift_dof:
+        env.pop("tilt_shift_dof", None)
     if not mood_runtime:
         env.pop("reflection_intensity", None)
     env["sun"] = list(p.env_defaults.sun)
-    return dict(
+    profile = dict(
         key=p.key, label=p.label, hud_label=p.hud_label, accent_color=p.accent_color,
         textured=p.textured, requires_forward_plus=p.textured, comic=p.comic,
         world=p.world_style is not None, shadow_tint=p.shadow_tint,
@@ -148,6 +155,9 @@ def runtime_profile(style: str, *, mood_runtime: bool = False) -> dict:
         contour_shader="res://" + p.contour_shader if p.contour_shader else None,
         env_defaults=env,
     )
+    if mood_runtime:
+        profile["emission_model"] = p.emission_model
+    return profile
 
 
 def textured_style(style: str | None) -> bool:

@@ -10,18 +10,26 @@ import numpy as np
 from ..core.json_io import write
 from ..core.scene import Scene
 from ..core.styles import WORLD_STYLE_MAP, get_profile
+from ..core.terrain import validate_instance, validate_part as validate_terrain
+from ..creation import organic
 from ..creation.construct import World as CreationWorld
+from ..world.blender.roundtrip import pack
+from ..world.ops import _Budget, _expand
 from ..world.validation import validate as validate_world_doc
-from ..world.world import DESIGN_KEYS, compile_world
+from ..world.voxel import blocks
+from ..world.world import DESIGN_KEYS, compile_world, voxelize_solids
 from . import agent, batch_author
-from .bind import VALID_RELATIONS, _is_arch_uid, _is_floor_uid, sanitize_uid, validate_contacts
+from .bind import VALID_RELATIONS, _is_arch_uid, sanitize_uid, validate_contacts
+from .elevation import _is_walkable_surface_uid, footprint_height, ground_triangles
 from .looks import (
     ENDFIELD_LIGHTING, GENSHIN_LIGHTING, STYLE_GUIDANCE, _anime_author_prompt, _compact_anchors,
     _finite_number, _grounded_context_lines, _hex6, _world_author_prompt, lighting_defaults,
 )
-from .seating import TOL, _iter_relations, _world_geometry, valid_raw_uid
+from .seating import TOL, _iter_relations, _world_geometry, valid_raw_uid, validate_object_support, validate_surface_mount
+from .author_lighting import _sanitize_anime_lighting as _sanitize_anime_lighting
 
 FIXED_ROLES = frozenset({"locked", "static"})
+ORGANIC = ("canopy", "branch", "rock")
 
 
 def fixed_uids(scene_ids: Iterable[str], binding: dict) -> set[str]:
@@ -33,7 +41,7 @@ def fixed_uids(scene_ids: Iterable[str], binding: dict) -> set[str]:
     return {
         uid for uid in scene_ids
         if (role := primary.get(uid, fallback.get(uid))) in FIXED_ROLES
-        or (role != "editable" and _is_arch_uid(uid))
+        or (role != "editable" and (_is_arch_uid(uid) or _is_walkable_surface_uid(uid)))
     }
 
 
@@ -115,30 +123,51 @@ def _add_part(world, raw_uid, uid, part, style, textured):
     if not isinstance(part, dict):
         raise ValueError(f"Invalid part in {uid}")
     op = str(part.get("op", "")).lower()
-    if op not in ("box", "loft", "ball", "rod", "pipe"):
+    if op not in ("box", "loft", "ball", "rod", "pipe", "terrain", *ORGANIC):
         raise ValueError(f"Unsupported anime part op {op!r} in {uid}")
     color = _hex6(part.get("color", "#b8afa2"))
-    family, _, material_id = batch_author.resolve_part_material(part, style if textured else None, raw_uid, uid)
+    family, material_id = batch_author.compile_part_material(part, style if textured else None, raw_uid, uid)
     rot = part.get("rot")
+    if op == "terrain":
+        validate_terrain(part)
     rotation = tuple(map(math.radians, _finite_vec(rot, 3, "rot"))) if rot is not None else ()
 
-    # Rotate around the part center, or the centroid of the rod/pipe vertices.
+    # Rotate around the part center or the centroid of its path.
     if op == "rod":
         points = [_finite_vec(part[k], 3, k) for k in ("a", "b")]
-    elif op == "pipe":
-        if not isinstance(part["path"], (list, tuple)) or len(part["path"]) < 2:
-            raise ValueError("path needs at least two points")
+    elif op in ("pipe", "branch"):
+        organic.check_path(part.get("path"), op)
         points = [_finite_vec(pt, 3, "path") for pt in part["path"]]
     else:
         points = [_finite_vec(part.get("at", [0, 0, 0]), 3, "at")]
-    transform = nullcontext()
+    if op in ORGANIC:
+        seed = organic.part_seed(part, uid, op, points)
+    placement = transform = origin = nullcontext()
+    if op == "branch" and "at" in part:
+        placement = world.local(at=_finite_vec(part["at"], 3, "at"))
     if any(rotation):
         pivot = np.mean(points, axis=0)
         transform = world.local(at=pivot, rotate=rotation)
-        points = (np.asarray(points) - pivot).tolist()
+        if op == "branch":
+            origin = world.local(at=-pivot)
+        else:
+            points = (np.asarray(points) - pivot).tolist()
 
-    with transform:
-        if op in ("rod", "pipe"):
+    with placement, transform, origin:
+        if op == "branch":
+            r0 = _finite_float(part.get("r0", part.get("r", .08)), "r0")
+            world.branch(points, r0, part.get("r1", max(.01, r0*.35)), color, family, part.get("flare", .25),
+                         part.get("n", 10), part.get("gnarl", .10), seed, material_id=material_id)
+        elif op == "terrain":
+            world.terrain(points[0], part.get("size"), part.get("heights"), color, family, material_id=material_id)
+        elif op in ("canopy", "rock"):
+            size = _finite_vec(part.get("size"), 3, "size")
+            if op == "canopy":
+                world.canopy(points[0], size, color, family, part.get("density", 2), seed, material_id=material_id)
+            else:
+                crispness = _finite_float(part.get("crispness", .55), "crispness")
+                world.rock(points[0], size, color, family, crispness, seed, material_id=material_id)
+        elif op in ("rod", "pipe"):
             r = max(.005, _finite_float(part.get("r", part.get("radius", .025)), "r"))
             segments = part.get("segments", 10) if op == "rod" else 10
             n = int(np.clip(_finite_float(part.get("n", segments), "n"), 4, 24 if op == "rod" else 20))
@@ -167,12 +196,12 @@ def _add_part(world, raw_uid, uid, part, style, textured):
                            axis=axis, shift=shift, material_id=material_id)
 
 
-def compile_anime_spec(spec: dict, scene_dir: Path, binding: dict, style: str, *,
-                       asset_plan=None, check_contacts: bool = True) -> dict:
-    """Compile a declarative Creation JSON spec through scenon.creation.construct.World."""
+def _build_anime_world(spec: dict, binding: dict, style: str, *, check_contacts: bool = True) -> CreationWorld:
+    """Build an in-memory CreationWorld from a declarative anime spec."""
     if not isinstance(spec, dict) or not isinstance(spec.get("groups"), list) or not spec["groups"]:
         raise ValueError("Anime spec must contain a nonempty 'groups' list")
 
+    organic.check_branch_budget(spec["groups"])
     bound_by_uid = {sanitize_uid(o["uid"]): o for o in binding["objects"]
                     if isinstance(o, dict) and valid_raw_uid(o.get("uid"))}
     profile = get_profile(style)
@@ -203,6 +232,8 @@ def compile_anime_spec(spec: dict, scene_dir: Path, binding: dict, style: str, *
         if not isinstance(parts, list) or not parts:
             raise ValueError(f"Group {uid} has no parts")
 
+        if any(isinstance(p, dict) and str(p.get("op")).lower() == "terrain" for p in parts):
+            validate_instance(g)
         with world.group(uid, at=at, yaw=yaw_rad, origin=origin, evidence=evidence,
                          collider=collider, shadow=shadow, pattern=pattern):
             try:
@@ -216,76 +247,85 @@ def compile_anime_spec(spec: dict, scene_dir: Path, binding: dict, style: str, *
 
     if check_contacts and profile.strict_gates:
         validate_contacts({"relations": _relations_for_contact_validation(binding, world.objects, ())}, world.objects)
+    return world
+
+
+def spec_envelopes(spec: dict, binding: dict, style: str) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Compute local-space (span_xyz, base_offset) envelopes from spec without writing files."""
+    world = _build_anime_world(spec, binding, style, check_contacts=False)
+    envelopes = {}
+    for uid, families in world._pieces.items():
+        pose = np.linalg.inv(np.asarray(world.objects[uid]["transform"], float))
+        verts = np.vstack([m.vertices for items in families.values() for m, _ in items])
+        local = verts @ pose[:3, :3].T + pose[:3, 3]
+        lo, hi = local.min(0), local.max(0)
+        offset = (lo + hi) * 0.5
+        offset[1] = lo[1]
+        envelopes[uid] = (hi - lo, offset)
+    return envelopes
+
+
+def compile_anime_spec(spec: dict, scene_dir: Path, binding: dict, style: str, *,
+                       asset_plan=None, check_contacts: bool = True) -> dict:
+    """Compile a declarative Creation JSON spec through scenon.creation.construct.World."""
+    world = _build_anime_world(spec, binding, style, check_contacts=check_contacts)
     return world.save(scene_dir, asset_plan=asset_plan, **_sanitize_anime_lighting(spec, style))
 
 
-def _sanitize_anime_lighting(spec: dict, style: str) -> dict:
-    raw_light = spec.get("lighting") if isinstance(spec.get("lighting"), dict) else {}
-    lights = []
-    rows = raw_light.get("lights")
-    for row in rows if isinstance(rows, list) else []:
-        if isinstance(row, dict) and isinstance(row.get("at"), list) and len(row["at"]) == 3:
-            lights.append(
-                {
-                    "at": [_finite_number(v, 0.0) for v in row["at"]],
-                    "color": _hex6(row.get("color", "fff3dc")).lstrip("#"),
-                    "energy": _finite_number(row.get("energy"), 1.1, lo=0.0),
-                    "range": _finite_number(row.get("range"), 7.0, 0.5, 30.0),
-                    "shadow": bool(row.get("shadow", False)),
-                    "size": _finite_number(row.get("size"), 0.35, 0.0, 4.0),
-                    "attenuation": 1.35,
-                }
-            )
-    # Scale the whole rig together to preserve key/fill ratios.
-    energies = [light["energy"] for light in lights if light["energy"] > 0]
-    if energies:
-        peak = max(energies)
-        rel_sum = sum(e / peak for e in energies)
-        target_peak = min(peak, 1.4, 3.2 / rel_sum)
-        # Account for a possible last-bit overshoot while keeping a single scale.
-        if target_peak < peak or sum(energies) > 3.2:
-            while sum((e / peak) * target_peak for e in energies) > 3.2:
-                target_peak = math.nextafter(target_peak, 0.0)
-            for light in lights:
-                if light["energy"] > 0:
-                    light["energy"] = (light["energy"] / peak) * target_peak
-
-    profile = get_profile(style)
-    textured = profile.textured
-    defaults = lighting_defaults(style)
-    default_sun = defaults["sun"]
-    sun = raw_light.get("sun")
-    if not isinstance(sun, list) or len(sun) != 3:
-        sun = default_sun
-    def color(key):
-        value = _hex6(raw_light.get(key, defaults[key])).lstrip("#")
-        return value.upper() if profile.uppercase_lighting else value
-
-    extras = {}
-    if textured:
-        for key in ("sky_top", "sky_horizon", "ground_horizon", "sky_ground", "shadow_tint", "outline_color"):
-            extras[key] = color(key)
-        extras["bloom_intensity"] = _finite_number(raw_light.get("bloom_intensity"), defaults["bloom_intensity"], 0., 1.)
-    else:
-        extras["window_glow"] = _finite_number(raw_light.get("window_glow"), .85, 0., 1.1)
-        extras["background"] = _hex6(raw_light.get("background", "cde0f5")).lstrip("#")
-    return {
-        **extras,
-        "sun": [_finite_number(v, default) for v, default in zip(sun, default_sun)],
-        "sun_energy": _finite_number(raw_light.get("sun_energy"), defaults["sun_energy"], 0., 2.2 if textured else 1.15),
-        "sun_color": color("sun_color"),
-        "ambient": _finite_number(raw_light.get("ambient"), defaults["ambient"], .05, .38),
-        "ambient_color": color("ambient_color"),
-        "ink": _finite_number(raw_light.get("ink"), defaults["ink"], 0., 2.),
-        "lights": lights,
-    }
+def _world_organics(assets, native, instances=None):
+    """Lower Creation solids into World's portable, style-specific mesh format."""
+    organic.check_branch_budget(assets, instances)
+    for name, asset in assets.items():
+        parts = asset.get("parts") if isinstance(asset, dict) else None
+        if not isinstance(parts, list) or not 1 <= len(parts) <= 512:
+            continue
+        indices = {i for i, p in enumerate(parts) if isinstance(p, dict) and p.get("op") in ORGANIC}
+        if not indices:
+            continue
+        if not isinstance(asset.get("blender", {}), dict) or native in asset.get("blender", {}):
+            raise ValueError(f"Conflicting mesh override for {name}")
+        # Reserve every tuft before expanding repeats and cuts in voxel paint order.
+        budget = _Budget()
+        budget.instances -= sum(organic.native_instances(parts[i]) for i in sorted(indices))
+        if budget.instances < 0:
+            raise ValueError("instance budget exceeded")
+        offset = np.zeros(3)
+        pieces = []
+        for i, part in enumerate(parts):
+            if i not in indices:
+                pieces.extend(_expand(part, i, budget))
+                continue
+            # Only a standalone branch can move its voxel grid without affecting other solids.
+            if native == "Voxel" and len(parts) == 1 and part["op"] == "branch" and "at" in part:
+                offset = _finite_vec(part["at"], 3, "at")
+                part = dict(part, at=[0, 0, 0])
+            world = CreationWorld()
+            with world.group("Solid"):
+                _add_part(world, name, name, part, None, False)
+            (mesh, color), = next(iter(world._pieces["Solid"].values()))
+            budget.faces -= len(mesh.faces)
+            if budget.faces < 0:
+                raise ValueError("triangle budget exceeded")
+            center = mesh.bounds.mean(0) + offset
+            parts[i] = dict(op="box", color="#"+color, at=center.tolist(), size=mesh.extents.tolist())
+            # Count crossings per tuft so overlapping foliage fills instead of cancelling.
+            split = native == "Voxel" and part["op"] == "canopy"
+            solids = mesh.split(only_watertight=False) if split else [mesh]
+            pieces.extend((f"{part['op']}_{i}_{j}", m, "#"+color) for j, m in enumerate(solids))
+        if native == "Voxel":
+            pieces = voxelize_solids(pieces, _finite_float(asset.setdefault("pitch", .035), "pitch"), blocks)
+            if np.any(offset):
+                for _, mesh, _ in pieces:
+                    mesh.apply_translation(offset)
+        asset.setdefault("blender", {})[native] = pack(pieces)
 
 
 def compile_world_spec(doc: dict, work_dir: Path, binding: dict, style: str) -> Path:
     """Validate and compile ONLY the requested World style (LowPoly OR Voxel)."""
     cleaned = _sanitize_world_doc(doc, binding)
-    validate_world_doc(cleaned)
     native = WORLD_STYLE_MAP[style]
+    _world_organics(cleaned["room"]["assets"], native, cleaned["room"]["instances"])
+    validate_world_doc(cleaned)
     world_root = Path(work_dir) / "world_build"
     effective = world_root / "effective"
     effective.mkdir(parents=True, exist_ok=True)
@@ -305,18 +345,18 @@ def compile_spec(spec: dict, target_work: Path, binding: dict, style: str, *,
     return scene_dir
 
 
-def validate_strict_geometry(scene, binding):
+def validate_strict_geometry(scene, binding, observation=None):
     """Apply the same structural checks to fresh, cached and resolved scenes."""
-    from .geometry import validate_genshin_geometry, validate_locked_collisions
+    from .geometry import camera_eye_errors, validate_genshin_geometry, validate_locked_collisions
     errors: list[str] = []
-    try:
-        validate_genshin_geometry(scene, binding)
-    except ValueError as exc:
-        errors.append(str(exc))
-    try:
-        validate_locked_collisions(scene, binding, fixed_uids(scene.instances, binding))
-    except ValueError as exc:
-        errors.append(str(exc))
+    for fn, args in ((validate_genshin_geometry, (scene, binding)),
+                     (validate_locked_collisions, (scene, binding, fixed_uids(scene.instances, binding)))):
+        try:
+            fn(*args)
+        except ValueError as exc:
+            errors.append(str(exc))
+    if observation is not None:
+        errors.extend(camera_eye_errors(scene, observation))
     if errors:
         raise ValueError("\n".join(errors))
 
@@ -348,7 +388,7 @@ def _mount_relations(binding, instances, raw_to_inst, canon_owned, bounds, pendi
             return False
         # Match endpoint's raw binding precedence without re-sanitizing a canonical ID.
         canon = sanitize_uid(raw) if raw in raw_to_inst else raw
-        return canon != uid and canon in pending_required and not _is_floor_uid(canon)
+        return canon != uid and canon in pending_required and not _is_walkable_surface_uid(canon)
 
     declared = set()
     valid_support, valid_coupled = set(), set()
@@ -359,8 +399,8 @@ def _mount_relations(binding, instances, raw_to_inst, canon_owned, bounds, pendi
             continue
         raw_parent, raw_child = edge["parent"], edge["child"]
         parent, child = endpoint(raw_parent), endpoint(raw_child)
-        parent_floor = _is_floor_uid(raw_parent) or _is_floor_uid(parent)
-        child_floor = _is_floor_uid(raw_child) or _is_floor_uid(child)
+        parent_floor = _is_walkable_surface_uid(raw_parent) or _is_walkable_surface_uid(parent)
+        child_floor = _is_walkable_surface_uid(raw_child) or _is_walkable_surface_uid(child)
         if parent_floor or child_floor:
             if parent_floor and not child_floor and child in instances:
                 declared.add(child)
@@ -390,7 +430,7 @@ def _mount_relations(binding, instances, raw_to_inst, canon_owned, bounds, pendi
 
 
 def validate_ground_mounts(scene, binding, *, max_float_m: float = 0.05, compiled: bool = False,
-                           pending_required: Iterable[str] = ()):
+                           pending_required: Iterable[str] = (), required_mounts=(), observation=None):
     """Check ground mounts, allowing raw instance IDs only in handcrafted scenes."""
     instances = getattr(scene, "instances", None)
     objects = binding.get("objects") if isinstance(binding, dict) else None
@@ -408,36 +448,37 @@ def validate_ground_mounts(scene, binding, *, max_float_m: float = 0.05, compile
         raw_to_inst[raw] = inst
         canon_owned[canon] = inst
         mount = obj.get("mount")
-        if inst is not None and isinstance(mount, str):
-            mount = mount.strip().lower()
-            if mount in ("floor", "object"):
-                mounted.append((inst, mount))
+        if inst in required_mounts and mount in ("wall", "ceiling"):
+            validate_surface_mount(scene, binding, inst, mount, observation or {})
+        if inst is not None and isinstance(mount, str) and mount.strip().lower() in ("floor", "object"):
+            mounted.append((inst, mount.strip().lower()))
     if not mounted:
         return
 
-    _, bounds = _world_geometry(instances)
+    meshes, bounds = _world_geometry(instances)
     supported, unsupported = _mount_relations(binding, instances, raw_to_inst, canon_owned, bounds,
                                                set(pending_required) - instances.keys())
-    floors = [
-        (box, float(box[1, 1])) for u, box in bounds.items()
-        if valid_raw_uid(u) and _is_floor_uid(u) and getattr(instances[u], "collision", False)
-        and box is not None and abs(box[1, 1]) <= .04 + TOL
-    ]
+    triangles = ground_triangles({u: mesh for u, mesh in meshes.items()
+                                  if valid_raw_uid(u) and getattr(instances[u], "collision", False)}, TOL, compiled=compiled)
     errors = []
     for uid, mount in mounted:
-        if _is_floor_uid(uid) or uid.lower() == "ceiling" or uid in supported:
+        if uid in required_mounts and mount == "object":
+            validate_object_support(scene, binding, uid)
+        if _is_walkable_surface_uid(uid) or uid.lower() == "ceiling" or uid in supported:
             continue
         if mount == "object" and uid not in unsupported:
             continue
         box = bounds[uid]
         if box is None:
             continue
-        tops = (top for slab, top in floors
-                if all(box[0, i] <= slab[1, i] + TOL and slab[0, i] <= box[1, i] + TOL for i in (0, 2)))
-        base_plane = max(tops, default=0.)
-        limit = base_plane + max_float_m
-        if (min_y := box[0, 1]) > limit + TOL:
-            target = round(base_plane, 4) or 0.
+        seated_y = footprint_height(triangles, meshes[uid], TOL)
+        if seated_y is None:
+            errors.append(f"Floating floor-mounted object {uid} has no support beneath its base.")
+            continue
+        min_y = box[0, 1]
+        if min_y - seated_y > max_float_m + TOL:
+            limit = seated_y + max_float_m
+            target = round(seated_y, 4) or 0.
             errors.append(f"Floating floor-mounted object {uid} has min_y={min_y:.3f} m "
                           f"(> {limit:.2f} m). Seat its base flush on y={target:g}.")
     if errors:
@@ -446,11 +487,9 @@ def validate_ground_mounts(scene, binding, *, max_float_m: float = 0.05, compile
 
 def _relations_for_contact_validation(binding, instances, missing_required):
     """Resolve bound contact IDs and defer only edges whose missing endpoints were reported."""
-    raw_to_canon = {
-        o["uid"]: sanitize_uid(o["uid"])
-        for o in (binding.get("objects") if isinstance(binding.get("objects"), list) else [])
-        if isinstance(o, dict) and valid_raw_uid(o.get("uid"))
-    }
+    objects = binding.get("objects")
+    raw_to_canon = {o["uid"]: sanitize_uid(o["uid"]) for o in (objects if isinstance(objects, list) else [])
+                    if isinstance(o, dict) and valid_raw_uid(o.get("uid"))}
     missing_required_set = set(missing_required)
     filtered = []
     for edge in binding.get("relations", []):
@@ -478,42 +517,44 @@ def author_and_compile(observation: dict, binding: dict, work_dir: Path, *,
         is_world = style in WORLD_STYLE_MAP
         prompt = _world_author_prompt(observation, binding) if is_world else _anime_author_prompt(observation, binding)
 
+        allow_parallel = parallel_batches is True or (parallel_batches is None and runner is None)
         batches = None
-        if (not is_world and len(binding["objects"]) >= 10
-                and (parallel_batches is True or (parallel_batches is None and runner is None))):
+        if allow_parallel and not is_world and len(binding["objects"]) >= 6:
             batches = batch_author.partition_object_batches(binding, is_arch_uid_fn=_is_arch_uid)
-        parallel = bool(batches and len(batches) > 1)
-        request_prompt, request_images = prompt, images
-        if any(not isinstance(o, dict) or not valid_raw_uid(o.get("uid")) for o in binding["objects"]):
-            raise ValueError("Invalid binding uid")
-        roles = {(o["uid"] if is_world else sanitize_uid(o["uid"])): o["role"] for o in binding["objects"]}
-        if len(roles) != len(binding["objects"]):
-            raise ValueError("Duplicate binding uids")
-        required = {uid for uid, role in roles.items() if parallel or role in FIXED_ROLES}
-        surgical_state = None
+        batched = bool(batches and len(batches) > 1)
+        request, request_images = prompt, images
+        options = dict(model=model, usage=usage, runner=runner)
+        roles = batch_author.binding_roles(binding, is_world)
+        required = {uid for uid, role in roles.items() if batched or role in FIXED_ROLES}
+        surgical_state, had_surgical = None, False
         for attempt in range(max_repairs + 1):
+            had_surgical = had_surgical or surgical_state is not None
             spec = scene = raw_text = None
             entry = dict(attempt=attempt, mode="full_fallback" if attempt else "single")
             trace.append(entry)
             try:
-                if parallel and attempt == 0:
+                if batched and attempt == 0:
                     entry.update(mode="parallel", batch_sizes=list(map(len, batches)))
                     raw_text = ""
                     patch = batch_author.author_anime_parallel(
-                        observation, binding, images, batches=batches, model=model, usage=usage, runner=runner,
+                        observation, binding, images, batches=batches, **options,
                         base_prompt_fn=_anime_author_prompt, compact_anchors_fn=_compact_anchors,
                         grounded_context_fn=_grounded_context_lines, is_arch_uid_fn=_is_arch_uid)
+                    spec = batch_author.sanitize_spec_materials(patch, style)
+                elif isinstance(request, batch_author.ParallelRepair):
+                    base, allowed = surgical_state
+                    entry.update(mode="surgical_parallel", repair_uids=sorted(allowed),
+                                 repair_components=[list(c) for c, _ in request.components])
+                    raw_text = ""
+                    spec = batch_author.run_parallel_surgical_repair(
+                        observation, binding, base, request.components, request_images, style=style,
+                        compact_anchors_fn=_compact_anchors, scene=request.scene, **options)
                 else:
                     if surgical_state:
                         entry.update(mode="surgical", repair_uids=sorted(surgical_state[1]))
-                    raw_text = agent.request(request_prompt, request_images, model=model, usage=usage, runner=runner)
-                    patch = agent.extract_json(raw_text)
-                if not is_world:
-                    patch = batch_author.sanitize_spec_materials(patch, style)
-                if surgical_state:
-                    base, allowed = surgical_state
-                    patch = batch_author.merge_repaired_spec(base, patch, allowed_uids=allowed)
-                spec = patch
+                    raw_text = agent.request(request, request_images, **options)
+                    spec = batch_author.parse_author_response(raw_text, style=style, is_world=is_world,
+                                                              surgical_state=surgical_state)
                 scene_dir = compile_spec(spec, work_dir, binding, style, asset_plan=asset_plan, check_contacts=False)
                 scene = Scene.load(scene_dir)
                 if not is_world:
@@ -528,12 +569,12 @@ def author_and_compile(observation: dict, binding: dict, work_dir: Path, *,
                 errors: list[str] = []
                 if profile.strict_gates:
                     try:
-                        validate_strict_geometry(scene, binding)
+                        validate_strict_geometry(scene, binding, observation)
                     except ValueError as exc:
                         errors.append(str(exc))
                 missing_required = sorted(required - scene.instances.keys())
                 missing_required_reported = bool(missing_required and (
-                    parallel or profile.strict_gates or surgical_state is not None or attempt < max_repairs
+                    batched or profile.strict_gates or had_surgical or attempt < max_repairs
                 ))
                 if not is_world:
                     try:
@@ -563,10 +604,10 @@ def author_and_compile(observation: dict, binding: dict, work_dir: Path, *,
                     raise
                 no_previous_output = spec is None and surgical_state is None and not raw_text
                 request_images = images if profile.textured or no_previous_output else []
-                request_prompt, surgical_state = batch_author.repair_request(
+                request, surgical_state = batch_author.repair_request(
                     prompt, observation, binding, spec, raw_text, batch_author.safe_error_text(exc, None),
                     surgical_state=surgical_state, is_world=is_world, textured=profile.textured,
-                    compact_anchors_fn=_compact_anchors, scene=scene)
+                    compact_anchors_fn=_compact_anchors, scene=scene, parallel=allow_parallel)
     except Exception as exc:
         if not trace:
             trace.append(dict(attempt=-1, mode="setup", status="error", error=batch_author.safe_error_text(exc, 500)))

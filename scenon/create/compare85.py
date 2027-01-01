@@ -27,6 +27,7 @@ from ..delivery import build
 from . import assets, clearance, compile, refine_gates
 from .author import FIXED_ROLES, _is_arch_uid
 from .bind import binding_fingerprint
+from .local_clearance import LocalObstacles
 from .pipeline import _check_provenance, _validate_reused_binding
 from .refine import engineering_acceptance, r0_fingerprint
 
@@ -279,16 +280,31 @@ def _route(scene, observation, task, config):
     except ValueError as exc:
         failures.append(f"Unreachable requested task: {exc}")
         return result
-    obstacles = grid[5].values()
+    obstacles = grid[5]
     # The strict path above certifies the requested endpoints. Check the actual
     # rounded path from that anchor, including the two snap connectors.
     previous = a
+    field = obstacles.field if isinstance(obstacles, LocalObstacles) else None
+    level = field.at(a) if field else None
+    heights = [(None, player.get("spawn_end_y"))]
+    heights.extend((r.get("from_y"), r.get("to_y")) for r in config["routes"])
+    heights.append((None, observation.get("end_y")))
     for i, (p, q) in enumerate([*segments, (finish, b)]):
         if 0 < i < len(segments) and math.dist(previous, p) > .001:
             failures.append(f"Discontinuous route at segment {i}")
-        if any(not compile._supported_run(x, y, boundary, obstacles)
-               for x, y in ((previous, p), (p, q))):
-            failures.append(f"Unsupported segment or snap connector {i}")
+        for (x, y), expected in zip(((previous, p), (p, q)), heights[i]):
+            # A serialized waypoint has lost its in-memory layer. Follow the
+            # incoming support even when this segment crosses an underpass.
+            if field:
+                _, profile = field.run_from(x, y, level)
+                arrival = field.at(y, reference=profile[-1])
+            else:
+                arrival = None
+            if (not compile._supported_run(x, y, boundary, obstacles, start_y=level, end_y=arrival)
+                    or (field and expected is not None and abs(arrival-expected) > .001)):
+                failures.append(f"Unsupported segment or snap connector {i}")
+                break
+            level = arrival
         previous = q
     return result
 

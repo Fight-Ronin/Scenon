@@ -76,11 +76,14 @@ def _union_polygon_area(polys) -> float:
     return _union_measure(polys)[0]
 
 
-def _union_measure(polys, *, boundary=None) -> tuple[float, bool]:
+def _union_measure(polys, *, boundary=None, boundary_limit=None) -> tuple[float, bool]:
     """Integrate exposed edges and flag near-coincidences unsafe for inclusion-exclusion."""
     contours = []
     areas = []
-    for poly in polys:
+    # Later polygons can cover part of a tread without contributing a rim
+    # of their own. Keep the source cutoff even if some clips degenerate.
+    boundary_edges = 0
+    for index, poly in enumerate(polys):
         if len(poly) < 3:
             continue
         points = np.asarray(poly, dtype=float)
@@ -88,8 +91,10 @@ def _union_measure(polys, *, boundary=None) -> tuple[float, bool]:
         if area2 != 0:
             contours.append(points if area2 > 0 else points[::-1])
             areas.append(abs(area2))
+            if boundary is not None and (boundary_limit is None or index < boundary_limit):
+                boundary_edges += len(points)
     if len(contours) <= 1:
-        if contours and boundary is not None:
+        if boundary_edges:
             boundary.extend(zip(contours[0], np.roll(contours[0], -1, axis=0)))
         return 0.5 * math.fsum(areas), False
 
@@ -157,15 +162,17 @@ def _union_measure(polys, *, boundary=None) -> tuple[float, bool]:
         active = np.where(order < len(order) // 2, 1, -1).cumsum()
         hidden = np.diff(positions[order]) * (active[:-1] > 0)
         area2 += np.sum(offset[ids[order[:-1]]] * hidden)
-        if boundary is not None:
+        if start < boundary_edges:
             # Complement the very same hidden intervals for capsule support.
             cursor = np.zeros(len(near))
             for k, a, b in sorted(zip(segment[valid], lo[valid], hi[valid])):
+                if k >= boundary_edges:
+                    break
                 if a > cursor[k-start]:
                     direction = np.array([ux[k], uz[k]]) * scale
                     boundary.append((starts[k]+direction*cursor[k-start], starts[k]+direction*a))
                 cursor[k-start] = max(b, cursor[k-start])
-            for k in np.flatnonzero(cursor < lengths[block]) + start:
+            for k in np.flatnonzero((cursor < lengths[block])[:boundary_edges-start]) + start:
                 boundary.append((starts[k]+np.array([ux[k], uz[k]])*scale*cursor[k-start], ends[k]))
     area = float(area2 * 0.5 * scale * scale)
     lower = 0.5 * max(areas)

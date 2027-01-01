@@ -23,7 +23,7 @@ class CliTests(unittest.TestCase):
         self.raw = Path(self.enterContext(TemporaryDirectory()))
 
     def test_help_without_site_packages(self):
-        canonical = ["world", "intent", "ingest", "create", "restyle", "deliver", "doctor"]
+        canonical = ["world", "intent", "ingest", "create", "restyle", "theme", "deliver", "showcase", "doctor"]
         for name in [None, *canonical]:
             with self.subTest(command=name):
                 args = [name] if name else []
@@ -149,8 +149,13 @@ class CliTests(unittest.TestCase):
         self.assertEqual(assets("scenon.delivery"), {
             "templates/project.godot", "templates/Walk.tscn", "templates/walk.gd", "templates/bake.gd",
             "templates/verify.gd", "templates/offline.gd", "templates/ink.gd", "templates/atelier.gdshader",
-            "templates/facets.gdshader", "templates/animation.gdshader", "templates/mood.gd",
+            "templates/facets.gdshader", "templates/animation.gdshader", "templates/mood.gd", "templates/horizon.gd",
+            "templates/atmosphere.gd", "templates/interact.gd",
             "templates/endfield_pbr.gdshader", "templates/genshin_contour.gdshader", "templates/genshin_stylized.gdshader",
+        })
+        self.assertEqual(assets("scenon.style"), {
+            "themes/cyberpunk/style.json", "themes/medieval_tavern/style.json",
+            "themes/ghibli_meadow/style.json",
         })
 
     def test_studio_and_doctor_share_blender_override(self):

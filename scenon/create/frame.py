@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 from collections.abc import Collection
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -345,10 +346,11 @@ def _ruler_jpeg(rgb: np.ndarray, frame_idx: int) -> bytes:
     return encoded.tobytes()
 
 
-def verified_views(observation, capture, work_dir):
+def verified_views(observation, capture, work_dir, *, digests=False):
     """Only pass the exact calibrated, ruler-annotated JPEGs to the visual agent."""
     root = local_path(Path(work_dir) / "views")
     images = []
+    hashes = {}
     for order, view in enumerate(observation["key_views"]):
         idx = view["frame"]
         path = local_file(root, f"view_{order:02d}_f{idx:03d}.jpg")
@@ -359,7 +361,9 @@ def verified_views(observation, capture, work_dir):
             if stream.read(len(expected) + 1) != expected:
                 raise ValueError("Changed key frame image")
         images.append(path)
-    return images
+        if digests:
+            hashes[path.name] = hashlib.sha256(expected).hexdigest()
+    return hashes if digests else images
 
 
 def evaluation_partition(poses):
@@ -377,13 +381,23 @@ def legacy_calibration_sha256(capture):
     return hashlib.sha256(json.dumps(frames, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def raster_sha256(capture):
+@dataclass(frozen=True, slots=True, eq=False)
+class RasterSnapshot:
+    """An immutable capture can retain the ordered digest after dropping unused frames."""
+    raster_digest: str
+
+
+def raster_sha256(capture, *, read_digest=None):
+    if isinstance(capture, RasterSnapshot):
+        return capture.raster_digest
     # Fixed-width digests, interleaved RGB then depth in original frame order.
     pairs = hashlib.sha256()
     for i in range(len(capture.frames)):
         for key in ("file_path", "depth_file_path"):
             with capture.raster_path(i, key).open("rb") as stream:
-                pairs.update(hashlib.file_digest(stream, "sha256").digest())
+                digest = (hashlib.file_digest(stream, "sha256").digest() if read_digest is None
+                          else read_digest(i, key, stream))
+                pairs.update(digest)
     return pairs.hexdigest()
 
 
@@ -498,11 +512,12 @@ def observe_capture(capture_dir: Path, work_dir: Path, *, max_views: int = 6, st
 
     pts_rot = points @ rot.T if len(points) else points
     nrm_rot = normals @ rot.T if len(normals) else normals
-    cams_rot = non_test_cams @ rot.T
+    geometry_cams_rot = non_test_cams @ rot.T
+    cams_rot = cameras @ rot.T
 
     # Floor Y offset from lowest strongly-supported upward surface mode (or 5th percentile, or cameras - 1.5m).
+    up_rot = pts_rot[nrm_rot[:, 1] > 0.72]
     if len(pts_rot):
-        up_rot = pts_rot[nrm_rot[:, 1] > 0.72]
         if len(up_rot) >= 12:
             y_floor = _estimate_floor_y(up_rot[:, 1])
         else:
@@ -510,16 +525,24 @@ def observe_capture(capture_dir: Path, work_dir: Path, *, max_views: int = 6, st
         cx = float(np.median(pts_rot[:, 0]))
         cz = float(np.median(pts_rot[:, 2]))
     else:
-        y_floor = float(np.median(cams_rot[:, 1])) - 1.5
-        cx = float(np.median(cams_rot[:, 0]))
-        cz = float(np.median(cams_rot[:, 2]))
+        y_floor = float(np.median(geometry_cams_rot[:, 1])) - 1.5
+        cx = float(np.median(geometry_cams_rot[:, 0]))
+        cz = float(np.median(geometry_cams_rot[:, 2]))
+
+    # On sloping ground the dominant upward surface can be above downhill eyes.
+    if len(cams_rot):
+        min_cam = float(np.min(cams_rot[:, 1]))
+        if min_cam - y_floor < 0.18 - 1e-9:
+            max_floor = min_cam - 0.18
+            below = up_rot[up_rot[:, 1] <= max_floor]
+            y_floor = min(max_floor, _estimate_floor_y(below[:, 1])) if len(below) >= 12 else max_floor
 
     t_canon = np.eye(4)
     t_canon[:3, :3] = rot
     t_canon[:3, 3] = np.array([-cx, -y_floor, -cz], float)
 
     pts_canon = pts_rot + t_canon[:3, 3] if len(pts_rot) else pts_rot
-    cams_canon = cams_rot + t_canon[:3, 3]
+    cams_canon = geometry_cams_rot + t_canon[:3, 3]
     # Only fit and guard samples may supply wall coordinates to the author.
     wall_mask = np.isin(frame_ids, split["fit"] + split["guard"])
     wall_planes = _estimate_wall_planes(pts_canon[wall_mask], nrm_rot[wall_mask])
@@ -573,7 +596,7 @@ def observe_capture(capture_dir: Path, work_dir: Path, *, max_views: int = 6, st
         key_views.append(view_info)
 
     # Keep the ordered path aligned with every frame for calibration checks.
-    camera_path = cameras @ rot.T + t_canon[:3, 3]
+    camera_path = cams_rot + t_canon[:3, 3]
     observation = {
         "capture_dir": str(Path(capture_dir).resolve()),
         "frame_count": n,

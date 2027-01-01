@@ -6,11 +6,13 @@ import numpy as np
 
 from ..core.collision import components as _components, intersects
 from ..core.layout import check
+from ..core.styles import WORLD_STYLE_MAP
 from ..core.sweep import interior_plane, wall_panels
 from ..creation.neighbors import _solid
-from .bind import _is_arch_uid
+from .bind import _is_arch_uid, _is_floor_uid, sanitize_uid
 from .canopy import _projected_floor_tops, _projected_overlap_area
-from .clearance import _floor_geometry, _rigid_attachment, _union_polygon_area
+from .elevation import _is_walkable_surface_uid
+from .clearance import _floor_geometry, _ray_triangle_hits, _rigid_attachment, _union_polygon_area
 
 SEAM_M = 5e-4
 
@@ -107,6 +109,58 @@ def crosses_wall(old, new, panel, axis, floor_bounds, anchor=None):
 def enclosure(uid):
     """Scope the authoring check and label evidence. Never a collision exemption."""
     return _is_arch_uid(uid) or bool(re.search("window|curtain|fireplace", uid, re.I))
+
+
+def _contains_eye(mesh, eye):
+    lo, hi = mesh.bounds
+    if not ((lo < eye).all() and (eye < hi).all()):
+        return False
+    try:
+        return mesh.contains([eye])[0]
+    except ModuleNotFoundError as exc:
+        if exc.name != "rtree":
+            raise
+    # Without trimesh's optional spatial index, count distinct crossings of
+    # an oblique line. Interior points have odd parity in both directions.
+    hits = _ray_triangle_hits(eye, eye + [1., .371, .529], mesh.triangles)
+    hits = np.unique(hits.round(10))
+    return (not np.any(hits == 0) and np.count_nonzero(hits > 0) % 2 == 1
+            and np.count_nonzero(hits < 0) % 2 == 1)
+
+
+def camera_eye_errors(scene, observation):
+    """Report calibrated key views inside solid obstacles in world coordinates."""
+    eyes = []
+    for idx, view in enumerate(observation.get("key_views") or []):
+        if not isinstance(view, dict):
+            continue
+        try:
+            eye = np.asarray(view.get("eye"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if eye.shape == (3,) and eye.dtype.kind in "iuf" and np.isfinite(eye).all():
+            eyes.append((idx, eye))
+    if not eyes:
+        return
+    for uid, inst in scene.instances.items():
+        if (not inst.collision or _is_floor_uid(uid)
+                or re.fullmatch(r"ceiling(?:_?slab)?\d*(?:_\d+)*", uid, re.I)):
+            continue
+        mesh = inst.world_mesh()
+        if mesh.is_empty or not len(mesh.faces):
+            continue
+        lo, hi = mesh.bounds
+        nearby = [(idx, eye) for idx, eye in eyes if (lo < eye).all() and (eye < hi).all()]
+        if not nearby:
+            continue
+        # A shared face counts as a crossing for each solid. Weld chart seams
+        # only when the original indexed mesh is open.
+        parts = mesh.split(only_watertight=False, repair=False) if mesh.is_watertight else _components(mesh)
+        solids = [part for part in parts if part.is_watertight]
+        for idx, eye in nearby:
+            if any(_contains_eye(solid, eye) for solid in solids):
+                yield (f"{uid} encloses calibrated camera eye {idx}; "
+                       "pull wall or obstacle back to keep camera sightlines clear.")
 
 
 def _overlap(a, b):
@@ -368,5 +422,30 @@ def validate_genshin_geometry(scene, binding):
             worst = max(hits, key=lambda c: c["volume_m3"])
             errors.append(f'{" / ".join(worst["component_ids"])} overlap {1000*worst["volume_m3"]:.5g} L, '
                           f'XYZ bounds {np.round(worst["signed_overlap_m"], 4).tolist()} m. Pull flush and seal corners.')
+    if errors:
+        raise ValueError("\n".join(errors))
+
+
+def validate_strict_geometry(scene, binding, observation=None):
+    """Apply structural and locked-object checks, optionally including camera eyes."""
+    # Match author.fixed_uids without importing the authoring layer back into geometry.
+    roles = {obj["uid"]: obj.get("role") for obj in binding["objects"]}
+    canonical = {sanitize_uid(uid): role for uid, role in roles.items()}
+    if binding.get("style") in WORLD_STYLE_MAP:
+        canonical, roles = roles, canonical
+    locked = {uid for uid in scene.instances
+              if (role := canonical.get(uid, roles.get(uid))) in {"locked", "static"}
+              or (role != "editable" and (_is_arch_uid(uid) or _is_walkable_surface_uid(uid)))}
+    errors = []
+    try:
+        validate_genshin_geometry(scene, binding)
+    except ValueError as exc:
+        errors.append(str(exc))
+    try:
+        validate_locked_collisions(scene, binding, locked)
+    except ValueError as exc:
+        errors.append(str(exc))
+    if observation is not None:
+        errors.extend(camera_eye_errors(scene, observation))
     if errors:
         raise ValueError("\n".join(errors))

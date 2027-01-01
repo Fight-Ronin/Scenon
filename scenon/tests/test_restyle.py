@@ -278,13 +278,13 @@ func check():
 def test_restyle_help_without_site_packages():
     text = subprocess.check_output([sys.executable, "-E", "-B", "-S", "-m", "scenon", "restyle", "--help"], text=True)
     assert "--mood {day,golden,night}" in text and "--style {genshin,endfield,toon,ink,lowpoly,voxel}" in text
-    options = set(re.findall(r"--[a-z][a-z0-9-]*", text))
-    assert "--hero-cache" in options
-    assert options.isdisjoint({
-        "--model", "--resume", "--refine", "--refine-rounds", "--hero-library", "--hero-provider",
-        "--hero-provider-url", "--hero-provider-cmd", "--hero-model-version", "--cloud-uids",
-        "--hero-cloud-uids", "--cloud-focal", "--cloud",
-    })
+    assert "--hero-cache DIR" in text
+    assert "--hero-provider {none,tripo,meshy,http,command}" in text
+    assert "--concept-provider {none,gemini,openai,http,command}" in text
+    assert all(flag in text for flag in ("--hero-endpoint URL", "--hero-command CMD", "--cloud-heroes N",
+                                         "--cloud-uids UID", "--replace-library-heroes"))
+    assert not any(flag in text for flag in ("--model", "--resume", "--refine", "--hero-library", "--cloud-focal"))
+    assert not re.search(r"--hero-(?:model-version|cloud-uids)\b", text)
 
 
 def test_restyle_disjoint_destination(tmp_path):

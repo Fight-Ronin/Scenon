@@ -4,6 +4,7 @@ from copy import deepcopy
 from functools import partial
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -15,10 +16,13 @@ from ..core.paths import local_file, local_path
 from ..core.scene import Scene
 from ..core.styles import WORLD_STYLE_MAP, policy_version
 from ..creation.construct import industrial_profile
+from ..creation.restyle import current_style_spec
 from . import agent, clearance, refine_gates
 from .batch_author import sanitize_spec_materials
+from .binding_rules import _is_finite_num
 from .clearance import _rigid_attachment, settle_layout
 from .compile import _dependent_closure, check_walk_corridor, compile_spec, fixed_uids, select_probe
+from .edit_io import load_manifest, refinement_observation_digest, resume_recipe, scene_root
 from .refine_gates import (
     MIN_SOFT_GAIN, AttachmentRefs, geometry_digest, _critique_prompt, _depth_metrics, _gate_accepts,
     _has_valid_probe, _is_finite_vec3, _locked_and_relations, _locked_snapshot,
@@ -59,12 +63,33 @@ def diagnose(scene_dir: Path, observation: dict, binding: dict, style: str, *,
     return dict(result, refinement_policy_version=POLICY_VERSION)
 
 
-def apply_spec_edit(spec: dict, edit: dict, style: str, relations: list[dict] = ()) -> dict:
+def apply_spec_edit(spec: dict, edit: dict, style: str, relations: list[dict] = (), *,
+                    scene: Scene | None = None) -> dict:
     """Apply one atomic edit to a deep copy of either a World or Creation spec."""
     out = deepcopy(spec)
     op = str(edit.get("op", "")).lower()
     uid = str(edit.get("uid", "")).strip()
     is_world = style in WORLD_STYLE_MAP
+
+    if op == "rotate" and not is_world:
+        angle = edit.get("delta_yaw")
+        groups = {group["uid"]: group for group in out["groups"]}
+        if uid not in groups or not _is_finite_num(angle):
+            raise ValueError(f"Invalid rotation for {uid}")
+        # walk.gd rotates the whole assembly about the selected node's bounds center.
+        root = scene.instances.get(uid) if scene is not None else None
+        bounds = root.world_mesh().bounds if root is not None else None
+        px, _, pz = bounds.mean(axis=0).tolist() if bounds is not None else groups[uid].get("at", [0, 0, 0])
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        for member in _dependent_closure(uid, relations):
+            if member not in groups:
+                raise ValueError(f"Missing rotation dependent {member}")
+            group = groups[member]
+            x, y, z = group.get("at", [0, 0, 0])
+            dx, dz = x - px, z - pz
+            group["at"] = [px + c * dx + s * dz, y, pz - s * dx + c * dz]
+            group["yaw"] = group.get("yaw", 0) + angle
+        return out
 
     if op == "move":
         delta = edit.get("delta")
@@ -253,12 +278,14 @@ def r0_fingerprint(capture_dir: Path | None, binding: dict, style: str, observat
         "style": style,
         "binding_sha256": hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest(),
     }
+    if theme := current_style_spec(style):
+        fingerprint["style_spec_sha256"] = theme.spec_sha256
     if style == "endfield":
         profile = industrial_profile()
         for key in ("material_version", "harmonization_version"):
             fingerprint[key] = profile[key]
     if observation is not None:
-        fingerprint["observation_sha256"] = hashlib.sha256(json.dumps(observation, sort_keys=True).encode()).hexdigest()
+        fingerprint["observation_sha256"] = refinement_observation_digest(observation)
     if asset_plan is not None:
         fingerprint["asset_plan_sha256"] = asset_plan.digest
     return fingerprint
@@ -317,7 +344,7 @@ def refine_scene(spec: dict, scene_dir: Path, observation: dict, binding: dict, 
                  work_dir: Path, *, capture_dir: Path | None = None, max_rounds: int = 2,
                  polish: bool = False, resume: bool = False, model: str | None = None,
                  usage: list[dict] | None = None, runner=None, render_images: list[Path] = (),
-                 asset_plan=None) -> tuple[dict, Path, dict]:
+                 asset_plan=None, accepted_checkpoint=None) -> tuple[dict, Path, dict]:
     """Run hard-gate-driven, resumable finite refinement (up to max_rounds) preserving v0 baseline."""
     rounds_dir = checkpoint_root(work_dir)
     r0_dir = rounds_dir / "r0"
@@ -331,27 +358,30 @@ def refine_scene(spec: dict, scene_dir: Path, observation: dict, binding: dict, 
     reuse_r0 = (resume and r0_diag_path.is_file() and r0_spec_path.is_file()
                 and r0_meta_path.is_file() and read(r0_meta_path) == fingerprint)
     if reuse_r0:
-        reuse_r0 = read(r0_diag_path).get("refinement_policy_version") == POLICY_VERSION
+        baseline_diag = read(r0_diag_path)
+        reuse_r0 = baseline_diag.get("refinement_policy_version") == POLICY_VERSION
+    if reuse_r0:
+        recipe = resume_recipe(work_dir, load_manifest(work_dir))
+        reuse_r0 = recipe is not None
     if reuse_r0 and asset_plan is not None:
-        reuse_r0 = (read(r0_spec_path) == spec
-                    and read(r0_diag_path).get("geometry_sha256") == geometry_digest(scene_dir))
+        reuse_r0 = recipe == spec and baseline_diag.get("geometry_sha256") == geometry_digest(scene_dir)
     if not reuse_r0:
         # Fresh r0 baseline: clear any orphaned r1..rN checkpoints from previous runs.
         _invalidate_rounds(rounds_dir)
         # Invalidate even a matching prior fingerprint until both payloads are complete.
         r0_meta_path.unlink(missing_ok=True)
         write(r0_spec_path, spec)
+        recipe = spec
 
     crops = asset_plan.data["provider_crop_frames"] if asset_plan is not None else ()
     prior, complete = _record_exposures(r0_dir, observation, binding, crops, render_images, reuse_r0)
 
     # The main build directory may already contain a later round on resume.
-    def load_spec(path):
+    def clean_spec(saved):
         # Older checkpoints may contain unsanitized overrides from accepted upserts.
-        saved = read(path)
         return saved if style in WORLD_STYLE_MAP else sanitize_spec_materials(saved, style)
 
-    current_spec = load_spec(r0_spec_path)
+    current_spec = clean_spec(recipe)
     r0_scene_dir = compile_spec(current_spec, r0_dir / "scene", binding, style, asset_plan=asset_plan)
     r0_scene = Scene.load(r0_scene_dir)
     restored: AttachmentRefs = {}
@@ -366,10 +396,12 @@ def refine_scene(spec: dict, scene_dir: Path, observation: dict, binding: dict, 
 
     diagnose_candidate = partial(diagnose, observation=observation, binding=binding, style=style,
                                  capture_dir=capture_dir, reference=r0_scene, restored=restored)
-    if asset_plan is not None and geometry_digest(r0_scene_dir) != geometry_digest(scene_dir):
+    r0_geometry = geometry_digest(r0_scene_dir)
+    if asset_plan is not None and r0_geometry != geometry_digest(scene_dir):
         raise ValueError("Round zero differs from resolved hero build")
     if reuse_r0:
-        baseline_diag = read(r0_diag_path)
+        if baseline_diag.get("geometry_sha256") != r0_geometry:
+            raise ValueError("Cached round-zero geometry digest mismatch")
     else:
         baseline_diag = diagnose_candidate(r0_scene_dir)
         write(r0_diag_path, baseline_diag)
@@ -394,11 +426,13 @@ def refine_scene(spec: dict, scene_dir: Path, observation: dict, binding: dict, 
         if resume and rec_path.is_file() and spec_path.is_file():
             rec = read(rec_path)
             valid = rec.get("fingerprint") == round_fingerprint
-            if valid and asset_plan is not None:
+            if valid:
+                cached_spec = clean_spec(read(spec_path))
                 with TemporaryDirectory(prefix="scenon-verify-") as tmp:
-                    saved = compile_spec(load_spec(spec_path), Path(tmp), binding, style, asset_plan=asset_plan)
-                    valid = (rec["after"].get("geometry_sha256") == geometry_digest(saved)
-                             and rec.get("before_sha256") == current_diag.get("geometry_sha256"))
+                    saved = compile_spec(cached_spec, Path(tmp), binding, style, asset_plan=asset_plan)
+                    if (rec["after"].get("geometry_sha256") != geometry_digest(saved)
+                            or rec.get("before_sha256") != current_diag["geometry_sha256"]):
+                        raise ValueError(f"Cached round {r} geometry digest mismatch")
             if not valid:
                 resume = False
             if valid:
@@ -422,7 +456,7 @@ def refine_scene(spec: dict, scene_dir: Path, observation: dict, binding: dict, 
                     _, _, replay_relations = _locked_and_relations(replay_scene, binding)
                     remember_attachments(replay_scene)
                 history.append(rec)
-                current_spec = load_spec(spec_path)
+                current_spec = cached_spec
                 current_diag = rec["after"]
                 if rec.get("stop_after"):
                     stop_reason = rec["stop_after"]
@@ -467,7 +501,9 @@ def refine_scene(spec: dict, scene_dir: Path, observation: dict, binding: dict, 
         # Tier B: Invoke the same Codex Agent if defects remain and we did not fast-stop on a pure lock conflict.
         if stop_after is None and (not current_diag["passed_hard"] or needs_soft):
             scene_now = Scene.load(current_scene_dir)
-            prompt = _critique_prompt(current_diag, current_spec, binding, style, r, scene=scene_now)
+            prior_rejected = [e for rec in history for e in (rec.get("rejected") or ())]
+            prompt = _critique_prompt(current_diag, current_spec, binding, style, r, scene=scene_now,
+                                      prior_rejected=prior_rejected)
             raw_text = agent.request(prompt, list(render_images), model=model, usage=usage, runner=runner)
             parsed = agent.extract_json(raw_text)
             proposed = parsed.get("edits") if isinstance(parsed, dict) else None
@@ -492,7 +528,7 @@ def refine_scene(spec: dict, scene_dir: Path, observation: dict, binding: dict, 
                     continue
 
                 try:
-                    cand_spec = apply_spec_edit(current_spec, edit, style, relations=relations)
+                    cand_spec = apply_spec_edit(current_spec, edit, style, relations=relations, scene=scene_now)
                     with TemporaryDirectory(prefix=f"scenon-r{r}-") as tmp:
                         cand_dir = compile_spec(cand_spec, Path(tmp), binding, style, asset_plan=asset_plan)
                         cand_scene = Scene.load(cand_dir)
@@ -555,14 +591,24 @@ def refine_scene(spec: dict, scene_dir: Path, observation: dict, binding: dict, 
             stop_reason = stop_after
             break
 
-    # Final clean build of the accepted spec into work_dir's primary scene directory, plus post-selection held-out check.
-    final_scene_dir = compile_spec(current_spec, work_dir, binding, style, asset_plan=asset_plan)
-    write(Path(work_dir) / "stage3_spec.json", current_spec)
+    # Strict styles still need independent final checks when replaying zero rounds.
+    retained = resume and max_rounds == 0 and accepted_checkpoint is not None
+    if retained:
+        current_spec = accepted_checkpoint.spec
+        final_scene_dir = scene_root(work_dir, style)
+        expected = accepted_checkpoint.manifest["geometry_sha256"]
+    else:
+        final_scene_dir = compile_spec(current_spec, work_dir, binding, style, asset_plan=asset_plan)
+        expected = current_diag["geometry_sha256"]
+    if geometry_digest(final_scene_dir) != expected:
+        raise ValueError("Final geometry differs from accepted refinement")
     if asset_plan is not None:
         final = Scene.load(final_scene_dir)
         ok, reason = _locked_unchanged(_locked_snapshot(r0_scene, set(baseline_diag["locked"])), final)
-        if not ok or geometry_digest(final_scene_dir) != current_diag["geometry_sha256"]:
-            raise ValueError(reason or "Final geometry differs from accepted hero build")
+        if not ok:
+            raise ValueError(reason)
+    if not retained:
+        write(Path(work_dir) / "stage3_spec.json", current_spec)
     final_diag = diagnose_candidate(final_scene_dir, include_test=True, prior_exposures=prior,
                                     exposure_complete=complete)
 

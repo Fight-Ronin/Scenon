@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "id": "medieval_tavern",
+  "label": "Medieval Tavern · Last Light",
+  "base_style": "genshin",
+  "description": "Smoked oak benches and russet rugs gather around a hearth of worn stone. Candlelight gilds brass handles and pools on the honey glaze of earthenware.",
+  "guidance": "Use broad hand-hewn planks, chamfered table edges and dark pegged joinery on the existing furniture. Let lime plaster catch a low amber glow above the timber. Break up the brown with madder cloth, flax cushions and glints of hammered brass.",
+  "palette": ["#221614", "#5c3a24", "#705d4d", "#7b2d26", "#b8986e", "#cdb089", "#d4a24c", "#ffc97a"],
+  "role_colors": {"glass": "#c18d54", "leather": "#623521"},
+  "atmosphere": {"preset": "hearth_embers", "color": "#ffb85d", "secondary_color": "#ff6b2b", "density": 1.1, "wind": 0.15, "flicker": 0.7},
+  "materials": {
+    "oak_planks": {"tint_hex": "#6b452c", "roughness_scale": 0.88},
+    "painted_wood": {"tint_hex": "#6e4126"},
+    "warm_plaster": {"tint_hex": "#cdb089"},
+    "hearth_stone": {"tint_hex": "#705d4d"},
+    "woven_rug": {"tint_hex": "#7b2d26"},
+    "linen_fabric": {"tint_hex": "#b8986e"},
+    "glazed_ceramic": {"tint_hex": "#b9925a"},
+    "brushed_brass": {"tint_hex": "#d4a24c"}
+  },
+  "emissive": {"primary_hex": "#ffb85d", "secondary_hex": "#ff7e32", "strength": 1.12},
+  "lighting": {
+    "sun_color": "#ffc97a", "sun_energy": 1.55,
+    "ambient_color": "#a87e62", "ambient": 0.44,
+    "sky_top": "#2f2c48", "sky_horizon": "#c9834e",
+    "ground_horizon": "#7a5841", "sky_ground": "#2f221a",
+    "shadow_tint": "#544766", "outline_color": "#221614",
+    "bloom_intensity": 0.18, "ink": 0.72
+  }
+}

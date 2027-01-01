@@ -1,12 +1,11 @@
 """Refinement permissions, hard gates and calibrated diagnostics."""
 from collections import deque
 import re
-from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
 
-from ..core.glb import digest
+from ..core.glb import geometry_digest
 from ..core.layout import check as check_relations, inspect as inspect_layout
 from ..core.scene import Scene, merge_geometry
 from ..core.styles import strict_style, textured_style
@@ -14,9 +13,10 @@ from ..core.sweep import leaves_floor, vertical_crossing, wall_panels
 from ..creation.observe import Capture, views as sample_views
 from ..creation.verify import inspect as inspect_depth
 from .bind import _is_finite_vec3, _valid_contact_normal, validate_contacts
-from .clearance import _floor_geometry, _rigid_attachment, _walk_floor_faces
+from .clearance import _floor_geometry, _rigid_attachment
 from .compile import check_walk_corridor, fixed_uids, select_probe
 from .critique import _critique_prompt, _failed_relation_details, _safe_float, ceiling_coverage
+from .elevation import upward_mask
 from .frame import _has_usable_depth, evaluation_partition
 from .geometry import collision_diagnostics, compiled_floor_bounds, crosses_wall, room_heights
 
@@ -205,49 +205,55 @@ def _depth_metrics(scene_dir: Path, observation: dict, capture_dir: Path | None,
     }
 
 
-def _floor_supports(scene, reference, bound, edges):
-    """Compare directional support against the complete walk-floor surface."""
+def _floor_supports(scene, reference, bound, edges, required=frozenset()):
+    """Compare directional support against the physical floor surface."""
     supported = {e["child"] for e in edges if e["kind"] == "support"}
-    slabs, floor_y, _ = _floor_geometry(reference, named=True)
+    surface_id = "__floor_support_surface__"
+    while surface_id in scene.instances or surface_id in reference.instances:
+        surface_id += "_"
+    slabs, _, _ = _floor_geometry(reference, named=True)
     floors = dict(slabs)
     if not floors:
+        for uid in sorted(required):
+            yield dict(kind="support", parent=surface_id, child=uid, passed=False)
         return
-    parent = sorted(floors)[0]
-    candidates = sorted((bound & reference.instances.keys()) - supported - floors.keys())
-    if not candidates:
+    candidates = sorted((bound & reference.instances.keys()) - supported - floors.keys() - required)
+    if not candidates and not required:
         return
 
-    def measure(source, slabs, height, children):
-        # Use a real floor ID for diagnostics, but measure the assembled slabs
-        # together so a contact patch can straddle a seam or move across it.
+    def measure(source, slabs, children):
+        # Measure the assembled slabs together so contact can straddle a seam.
         union = Scene(instances={uid: source.instances[uid] for uid in children})
         surface = merge_geometry(list(slabs))
-        surface.update_faces(_walk_floor_faces(surface, height))
-        union.add_world(parent, None, np.eye(4), surface, {})
-        links = [dict(kind="support", parent=parent, child=uid) for uid in children]
+        surface.update_faces(upward_mask(surface))
+        surface.remove_unreferenced_vertices()
+        union.add_world(surface_id, None, np.eye(4), surface, {})
+        links = [dict(kind="support", parent=surface_id, child=uid) for uid in children]
         return check_relations(union, links)["rows"]
 
-    flush = [row["child"] for row in measure(reference, floors.values(), floor_y, candidates) if row["passed"]]
+    flush = sorted(required)
+    if candidates:
+        flush.extend(row["child"] for row in measure(reference, floors.values(), candidates) if row["passed"])
     if flush:
-        slabs, current_y, _ = _floor_geometry(scene, named=True)
+        # Keep a real, unambiguous slab name in diagnostics for the critic.
+        supports = floors.keys() - set(flush)
+        label = next(iter(supports)) if len(supports) == 1 else surface_id
+        slabs, _, _ = _floor_geometry(scene, named=True)
         current = [mesh for uid, mesh in slabs if uid not in flush]
         if current:
-            yield from measure(scene, current, current_y, flush)
+            for row in measure(scene, current, flush):
+                yield dict(row, parent=label)
         else:
             for uid in flush:
-                yield dict(kind="support", parent=parent, child=uid, passed=False)
-
-
-def geometry_digest(scene_dir):
-    names = ("world.glb", "world.json") if (scene_dir/"world.json").exists() else ("Room.glb", "manifest.json")
-    return sha256("".join(digest(scene_dir/name) for name in names).encode()).hexdigest()
+                yield dict(kind="support", parent=label, child=uid, passed=False)
 
 
 def diagnose(scene_dir: Path, observation: dict, binding: dict, style: str, *,
              capture_dir: Path | None = None, include_test: bool = False,
              reference: Scene | None = None, restored: AttachmentRefs | None = None,
              depth_metrics=_depth_metrics, provider_crop_frames=(), exposure_complete=True,
-             prior_exposures=None, strict_route: bool | None = None, attachment_reference: Scene | None = None) -> dict:
+             prior_exposures=None, required_mounts=(), strict_route: bool | None = None,
+             attachment_reference: Scene | None = None, reference_relations=None) -> dict:
     """Run unified, style-agnostic hard-gate and calibrated depth diagnosis."""
     scene = Scene.load(scene_dir)
     strict = strict_style(style) if strict_route is None else strict_route
@@ -263,7 +269,13 @@ def diagnose(scene_dir: Path, observation: dict, binding: dict, style: str, *,
     if strict:
         meshes = {uid: obj.world_mesh() for uid, obj in scene.instances.items()}
         rows = check_relations(scene, check_edges)["rows"]
-        rows.extend(_floor_supports(scene, reference or scene, set(bound_uids) & meshes.keys(), check_edges))
+        required = {o["uid"] for o in binding["objects"] if o.get("mount") == "floor" and o["uid"] in meshes
+                    and (o["uid"] in required_mounts or reference and o["uid"] not in reference.instances)}
+        # An explicit remount supersedes floor contact inferred from the source pose.
+        remounted = {o["uid"] for o in binding["objects"] if o["uid"] in required_mounts
+                     and o.get("mount") in ("wall", "ceiling", "object")}
+        candidates = (set(bound_uids) & meshes.keys()) - remounted
+        rows.extend(_floor_supports(scene, reference or scene, candidates, check_edges, required))
     else:
         layout = inspect_layout(scene, editable, check_edges)
         rows, hits = layout["relations"], layout["collisions"]
@@ -271,8 +283,14 @@ def diagnose(scene_dir: Path, observation: dict, binding: dict, style: str, *,
         {"kind": r["kind"], "parent": r["parent"], "child": r["child"]}
         for r in rows if not r["passed"]
     ]
+    prior_attachments = None if reference_relations is None else {
+        (r["parent"], r["child"]) for r in reference_relations if r["kind"] == "attach"
+    }
     for edge in attachments:
         parent, child = edge["parent"], edge["child"]
+        if prior_attachments is not None and (parent, child) not in prior_attachments:
+            # The edit validated contact. This accepted pose will define the next rigid frame.
+            continue
         ref = attachment_reference or reference
         if ref is None or parent not in ref.instances or child not in ref.instances:
             ref = (restored or {}).get((parent, child))

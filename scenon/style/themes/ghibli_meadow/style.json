@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "ghibli_meadow",
+  "label": "Ghibli Meadow · Morning Breeze",
+  "base_style": "genshin",
+  "description": "Morning light washes cream plaster and honey pine. A sage rug, sea-glass pottery and clusters of fresh leaves carry the colors of the meadow indoors.",
+  "guidance": "Give pine edges a softly rounded silhouette. Use warm ivory for broad sunlit planes, lavender for cool shadows and a loose rhythm of emerald leaf clusters. Pick out small handles in butter yellow and keep the linen pale and airy against the sage weave.",
+  "palette": ["#f4ead2", "#d4a76a", "#e5be6f", "#78a67c", "#6c9e68", "#8bc4bd", "#7d96c8", "#4aa6ea"],
+  "role_colors": {"glass": "#a8ddeb", "leather": "#b08c56"},
+  "atmosphere": {"preset": "petals", "color": "#fff6e0", "secondary_color": "#ffd6a5", "density": 1.15, "wind": 0.55, "flicker": 0.0},
+  "materials": {
+    "warm_plaster": {"tint_hex": "#f4ead2"},
+    "oak_planks": {"tint_hex": "#d4a76a"},
+    "painted_wood": {"tint_hex": "#c7a46c"},
+    "hearth_stone": {"tint_hex": "#cfc7b4"},
+    "woven_rug": {"tint_hex": "#78a67c"},
+    "linen_fabric": {"tint_hex": "#e8e0cc"},
+    "foliage_cluster": {"tint_hex": "#6c9e68"},
+    "glazed_ceramic": {"tint_hex": "#8bc4bd"},
+    "brushed_brass": {"tint_hex": "#e5be6f"}
+  },
+  "emissive": {"primary_hex": "#ffe6a8", "secondary_hex": "#ffc884", "strength": 0.85},
+  "lighting": {
+    "sky_top": "#4aa6ea", "sky_horizon": "#ffe8c2",
+    "ground_horizon": "#e2eedb", "sky_ground": "#78ab7e",
+    "sun_color": "#ffe8be", "sun_energy": 1.78,
+    "ambient_color": "#cadff9", "ambient": 0.30,
+    "shadow_tint": "#7d96c8", "outline_color": "#2e2c3e",
+    "bloom_intensity": 0.14, "ink": 0.68
+  }
+}

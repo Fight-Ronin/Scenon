@@ -1,62 +1,76 @@
-# 8.0.1 · 交付已有的 Scenon 场景
+# Scenon 9.0 · 交付与验证 Godot 场景
 
-`scenon deliver` 每次读取一份原生场景，输出一份可单独运行的 Godot 工程。需要 Python 3.11+、Scenon 基础依赖和 Godot 4。本轮验证环境是 macOS、Python 3.13、Godot 4.7.2 Forward+。在安装 Scenon 时，所有引擎模板都随 wheel 安装。运行工程本身只需 Godot。
+`scenon deliver SOURCE DEST --style STYLE` 读取一份原生场景，在新目录中生成独立的 Godot 工程、源文件和离线复核页。使用 Python 3.11+。建议用 Godot 4.7.2 复核全部六种风格。可通过 `--godot`、环境变量 `GODOT` 或 `PATH` 指定可执行文件。烘焙与验证以无窗口模式运行，`--render` 需要支持 Forward+ 的图形环境。
 
-## 使用
+## 选择输入与风格
 
-将可执行文件路径传给 `--godot`、设置 `GODOT` 或将 `godot` 放入 PATH。每条命令都可以单独运行，输出路径须为新目录。
+| 输入 | `--style` | 所需文件 |
+| --- | --- | --- |
+| World 工程或单风格目录 | `lowpoly`、`voxel` | 对应的 `LowPoly/` 或 `Voxel/` 下的 `Room.glb`、`manifest.json`，使用原始碰撞体时还需 `Room.collision.glb` |
+| Creation 分组场景 | `ink`、`toon` | `world.glb`、`world.json` |
+| Creation 贴图场景 | `genshin`、`endfield` | `world.glb`、含贴图清单的 `world.json`。交付时核对贴图和 UV 绑定 |
+
+`--style` 应与输入的原生风格一致。已有交付包可直接用 `Source/` 重新构建。以下示例各自使用独立的输入目录。
 
 ```sh
-scenon deliver Pool LowPlay --style lowpoly --render
-scenon deliver Pool VoxelPlay --style voxel --render
-scenon deliver Attic InkPlay --style ink --settings edit.json --render
-scenon deliver Attic ToonPlay --style toon --settings edit.json --render
-scenon deliver ToonPlay/Source Rebuilt --style toon --render
+scenon deliver Pool LowPlay --style lowpoly
+scenon deliver Pool VoxelPlay --style voxel
+scenon deliver InkStudio InkPlay --style ink
+scenon deliver Terrace ToonPlay --style toon --settings edit.json
+scenon deliver Garden/Source GardenReplay --style genshin --render
+scenon deliver Factory/Source FactoryReplay --style endfield --render
 ```
 
-- **Low Poly 和 Voxel** 各取 `Pool/LowPoly` 或 `Pool/Voxel` 的 `Room.glb` 与 `manifest.json`，需要时带上原始 `Room.collision.glb`。也可直接传单个风格目录。保留切面、体素几何、顶点色、粗糙度、自发光和阴影选项。输入已选好几何，交付时不做网格转换。独立改名的裸 GLB 目录无法自动鉴别造型风格。
-- **Anime** 读 `Attic/world.glb` 与 `world.json` 的分组、材质和灯光。Ink 强调轮廓、暗部排线和色块。Toon 使用更柔和的明暗和边线。两者独立烘焙，均可接受不同的 Creation 造型。
-- **相机和任务** 优先沿用输入配置。标准 World 读取旁边的 `effective/{items,guide,rig}.json`，用导览相邻位置的水平投影逐段验证，默认地面 y=0、角色高 1.7 m、半径 0.20 m。飞行镜头、楼梯或离地路线应传入实际角色和地面任务。Creation 读取已有的视角、角色、路线和演示位移。没有其他路线时加测返回段。没有演示时默认试移首个未锁定且有碰撞体的可编辑组，沿世界 X 轴平移 10 cm。
-- **范围** 支持这两套原生静态数据。暂不支持有颜色贴图的外来 GLB 或 World 的可选 ornament 贴花。相机、锁定、可移动范围和任务仍来自场景或显式配置。视频观测、自动绑定意图和资产创作在上游完成。
+## 从检查点换主题或编辑
 
-### 给定任务
+用 `scenon create` 保存工作目录。下例从同一个 Creation 检查点分别换主题和编辑场景，最后用 `scenon showcase` 将两份交付的渲染图嵌入离线 HTML。Create 和 Edit 会将选定的图像与指令交给 Codex。Restyle 默认在本地回放，保留场景布局。新一轮编辑可从 `night_work` 继续。
 
-`--settings` 的 JSON 按顶层键替换已有设置。独立场景缺少相机或角色时要提供 `views` 与 `player`。以下示例展示格式，ID 和坐标须与输入相符。采用 Y 向上、米制世界坐标，地面点写成 [x,z]。
+```sh
+scenon create dining.mp4 Dining --intent "固定餐桌，保留窗边通道" --style genshin --work-dir dining_work
+scenon theme list
+scenon theme inspect ghibli_meadow
+scenon theme create Cafe --prompt "晨光、浅色橡木和鼠尾草绿织物" --base-style genshin --preview
+scenon restyle dining_work Morning --style-spec Cafe --mood day --alive --render
+scenon edit dining_work Night --prompt "在墙上加一块霓虹招牌，保持通道畅通" \
+  --style-spec cyberpunk --mood night --work-dir night_work --render
+scenon showcase Dining.html Morning Night --labels Morning Night --embed
+```
+
+- **Theme Packs** 支持在 `create`、`restyle`、`edit` 中用 `--style-spec` 指定内置主题名、目录或 `style.json`。主题基于 `genshin` 或 `endfield`。若另传 `--style`，两者须一致。StyleSpec 可用 `role_materials` 为程序化部件指定材质，例如在 Genshin 主题中将 `dining_table` 映射到 `oak_planks`。
+- **光照与户外地平线** 四种 Creation 风格在 Restyle 和 Edit 中支持 `--mood day|golden|night`。启用光照预设后，按 **M** 切换。露天场景可由 Creation 自动生成 `outdoor_horizon`，延伸地表并绘制远景。远景不计入可行走区域。室内反射探针与户外地平线互斥。
+- **Alive Worlds** 在 `create` 或 `restyle` 中加 `--alive`，根据主题和物件生成环境效果与交互。运行时按 **V** 切换环境效果，按 **E** 触发附近可用的交互。
+
+## 设置试移与多高度步行路线
+
+`--settings edit.json` 按顶层键覆盖原设置。缺少相机或角色时需补充 `views`、`player`。坐标单位为米，Y 轴向上。下面假设地形从西侧的 0 米升至东侧的 2.5 米，场景中有可试移的 `Chair`。请按实际场景调整 ID、坐标和净空。
 
 ```json
 {
-  "intent": "橘树原位，试移小罐，穿过工作间。",
-  "views": [{"eye": [1.107, 1.464, 0.984], "at": [-1.299, 0.907, 0.087], "fov": 61}],
-  "player": {"feet": [0.582, 0.051, 1.654], "at": [0.582, 1.176, -1.54],
-             "height": 1.561, "radius": 0.145, "walk_m": 2.742},
-  "routes": [{"id": "studio", "from": [-0.505, 1.594], "to": [-0.505, -1.602]}],
-  "locked": ["Orange", "Floor", "Walls"],
-  "editable": ["Tin", "Stand", "Desk"],
-  "probe": {"uid": "Tin", "shift": [0.028, 0, 0.084]}
+  "views": [{"eye": [-4, 1.6, 0], "at": [4, 3, 0], "fov": 55}],
+  "player": {"feet": [4, 2.535, 0], "at": [-4, 1.5, 0], "height": 1.65,
+             "radius": 0.18, "walk_m": 8, "spawn_end_y": 0, "min_walk_y": -2},
+  "routes": [
+    {"id": "ascend", "from": [-4, 0], "to": [4, 0], "from_y": 0, "to_y": 2.5},
+    {"id": "descend", "from": [4, 0], "to": [-4, 0], "from_y": 2.5, "to_y": 0}
+  ],
+  "locked": ["Terrain"],
+  "editable": ["Chair"],
+  "probe": {"uid": "Chair", "shift": [0.1, 0, 0]}
 }
 ```
 
-`editable` 指直接选择范围。未提供时沿用 World 的 items 或开放未锁定的组。原场景的 `relations` 继续生效。attach 双向随动，support 由支撑者向负载传递，contact 不联动。只要联动会触及 `locked`，该次选择就会被拒绝。保护适用于运行时编辑器，工程作者仍可在 Godot 内修改资产。
+2.5D 地形用高度网格描述起伏。规划器检查局部支撑、坡度、踏面深度和角色净空。交付时根据碰撞体和物件 ID 生成 `walk_surfaces`，可识别 `Terrain`、`Ramp`、`Steps`、`UpperTerrace` 等地面。路线的 `from`、`to` 为 `[x, z]`，另用 `from_y`、`to_y` 指定高程。出生段用 `spawn_end_y` 指定目标地面高度。没有额外路线时，验证器加测返回段。
 
-## 交付与复核
+Godot 逐段驱动胶囊角色实走。查看 `verified.json` 中的 `save.routes`，核对 `status`、`blockers` 和实测 `end_y`。终点高程偏差超过 0.12 米会触发 `wrong_elevation`。将环境变量 `GODOT` 设为 Godot 4.7.2 可执行文件的路径后，可在仓库根目录复测[上下坡、台阶及阻塞用例](../../../scenon/tests/test_terrain_elevation.py)。
 
-1. 解压 `Game.zip`，导入 `Game/project.godot`。打开 `Walk.tscn` 查看主场景，打开 `Atelier.scn` 直接编辑几何层级。F5 启动。Tab 切换机位，G 步行，按住鼠标右键搭配 WASD 与 QE 飞行。
-2. 点击或用方括号选组。方向键与 PageUp / PageDown 移动，Shift 加大步幅，R 旋转，T 换色，X 重置。Ctrl 或 ⌘ 搭配 S 保存，O 载入，Z 撤销，Y 重做。运行时存档位于 Godot 的 user 目录，按项目路径和风格隔离。换目录后需自行迁移存档。重开后撤销的是本次载入。
-3. `Source/` 保留原生 GLB、清单和解析后的 `delivery.json`，支持仅凭此目录重新交付同一方向。归档中不含历史实验脚本或旧工程缓存。`Review.html` 可离线查看，`--render` 额外用真实 GPU 渲染视角并检查尺寸与空帧。省略时页面明确提示尚未渲染。
-4. `verified.json` 记录从交付 ZIP 新解压的两次启动。首个进程选中目标、试移、核对联动与物理服务器变换、撤销、重做、存档、恢复并按给定角色独立实走每段。第二个进程载入，核对全部组，再撤销、重做和恢复。烘焙核对数量，运行时核对各组与源文件的包围盒中心，容差 0.5 mm。
-5. 复用 `scenon.core.collision` 检查试移前后涉及随动组的可见网格。新相交对阻止发布。原有相交仍记录，当前检查不量化同一对的加深程度，不保证连续扫掠、支撑稳定性、任意后续编辑或全局无碰撞。通行按初始布局验收。任何强制检查失败都不发布该目录。
+```sh
+PYTHONDONTWRITEBYTECODE=1 python -B -m pytest -q scenon/tests/test_terrain_elevation.py -k godot
+```
 
-## 本轮实测
+## 打开与复核
 
-从干净虚拟环境安装 wheel，在仓库外仅使用各自的 Source 重建。四个包随后独立解压并通过默认入口启动。所有数字均来自已有样例的回放。
+1. 打开 `Review.html` 查看结果。加上 `--render` 时，`Views/` 保存各机位的 PNG。保留 `Source/` 中的原生文件和 `delivery.json`，便于复建。
+2. 解压 `Game.zip`，导入 `Game/project.godot`。用 **F5** 启动，**Tab** 切换机位，**G** 步行。打开 `Atelier.scn` 可直接编辑几何层级。
+3. 点击选择可编辑组，方向键和 **PageUp / PageDown** 移动，**R** 旋转，**T** 换色，**X** 重置。按住 **Ctrl / ⌘** 配合 **S、O、Z、Y** 保存、载入、撤销或重做。联动若触及锁定组，运行时编辑器会拒绝该操作。
 
-| 样例 | 方向 | 可选组 / 总组 | 网格 / 三角面 | 角色实走 | 渲染机位 |
-|---|---|---:|---:|---:|---:|
-| 泳池 N2 | Low Poly | 18 / 74 | 74 / 82,092 | 10 / 10 | 11 |
-| 泳池 N2 | Voxel | 18 / 74 | 74 / 112,872 | 10 / 10 | 11 |
-| 橘树阁楼 7.7 | Ink | 49 / 58 | 128 / 103,692 | 4 / 4 | 8 |
-| 橘树阁楼 7.7 | Toon | 49 / 58 | 128 / 103,692 | 4 / 4 | 8 |
-
-泳池移动 ReclinerA 10 cm，Envelope 和 PalmSouth 锁定。ReclinerA 与 Grout 在两种原版几何中已相交，终点没有新增相交对。阁楼移动 Tin，保护 Orange 等六组，试移前后小罐均无相交。额外用 7.6 卧室 Toon 做无渲染复测，44 组、4 段路线及 Radio 的重开恢复通过。未用新视频做自动创作或四方向同场景盲测。
-
-运行 `GODOT=/path/to/godot python -m pytest scenon/tests/test_delivery.py scenon/tests/test_cli.py` 可用临时构造的场景独立复测四个方向、联动、原始碰撞、存档与阻塞拒绝。缺少 GODOT 时会跳过五项引擎集成测试。
+发布前，Scenon 从交付 ZIP 全新解压工程，在两个 Godot 进程中检验试移、联动、撤销、重做、保存与重开。试移产生新的网格相交对或必检路线失败时，交付会中止。步行结果仅覆盖初始布局和指定路线，后续手动编辑仍需复核。

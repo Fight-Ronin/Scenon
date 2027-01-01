@@ -3,6 +3,7 @@ extends Node3D
 var config = JSON.parse_string(FileAccess.get_file_as_string("res://world.json"))
 var profile = config.get("style_profile",ProjectSettings.get_setting("scenon/style_profile",{}))
 var cam = Camera3D.new()
+var dof_attrs
 var ink = preload("res://ink.gd").new()
 var sun = DirectionalLight3D.new()
 var stage
@@ -15,9 +16,21 @@ var last={}
 var redo=[]
 var undo=[]
 var fly=false
+const STEP_H = 0.24
+const MAX_WALK_SLOPE_DEG = 38.0
+# Match the planner's float32 normal tolerance (under 0.001 degrees).
+const FLOOR_Y = cos(deg_to_rad(MAX_WALK_SLOPE_DEG)) - 0.00001
+var assisted_contact = null
+var lip_support = null
 var walker: CharacterBody3D
 var eye_offset=Vector3.ZERO
 var film=false
+var atmosphere_fx
+var interact_fx
+var auto_lights = {}
+var emission_bases = {}
+var mood_scales = {}
+var lamp_scales = {}
 var palette=[Color.WHITE, Color("ffd18d"), Color("97e3d7"), Color("ff9397"), Color("a7bce9"), Color("dec5ff")]
 var savefile
 var editable_ids=[]
@@ -77,6 +90,12 @@ func _ready():
 			env.glow_hdr_luminance_cap=defaults.glow_hdr_luminance_cap
 		ink.outline_color=Color(config.get("outline_color",defaults.outline_color))
 	cam.environment=env
+	if profile.env_defaults.get("tilt_shift_dof",false):
+		dof_attrs=CameraAttributesPractical.new()
+		dof_attrs.dof_blur_amount=.11
+		dof_attrs.dof_blur_far_transition=2.8
+		dof_attrs.dof_blur_near_transition=1.6
+		cam.attributes=dof_attrs
 	cam.near=.026
 	cam.far=config.get("far",250.0)
 	add_child(cam)
@@ -114,7 +133,23 @@ func _ready():
 				movable[key_id]=true
 	ink.line=config.get("ink",defaults.ink)
 	ink.shapes=config.get("simplify",.84)
+	ink.config=config
 	ink.attach(cam,profile)
+	var args=OS.get_cmdline_user_args()
+	if args.size()>=2 and args[1]=="proof":film=true
+	if config.has("outdoor_horizon"):
+		var horizon=load("res://horizon.gd")
+		if horizon:horizon.new().apply(self)
+	if config.has("atmosphere"):
+		var atmo=load("res://atmosphere.gd")
+		if atmo:
+			atmosphere_fx=atmo.new()
+			atmosphere_fx.apply(self)
+	if config.has("interactions") and not config.interactions.is_empty():
+		var inter=load("res://interact.gd")
+		if inter:
+			interact_fx=inter.new()
+			interact_fx.apply(self)
 	add_child(overlay)
 	for label in [heading,info]:
 		overlay.add_child(label)
@@ -127,13 +162,11 @@ func _ready():
 	info.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	info.position=Vector2(26,get_viewport().get_visible_rect().size.y-76)
 	show_view(0)
-	var args=OS.get_cmdline_user_args()
 	if args.size()>=2 and args[1]=="proof":
 		if profile.requires_forward_plus and (RenderingServer.get_current_rendering_method()!="forward_plus" or RenderingServer.get_rendering_device()==null):
 			push_error(profile.label+" capture requires Forward+")
 			get_tree().quit(1)
 			return
-		film=true
 		overlay.visible=false
 		record.call_deferred(args[0])
 
@@ -142,10 +175,20 @@ func point(eye,at,up,fov):
 	cam.look_at(at,up)
 	cam.fov=fov
 
+func set_dof(enabled):
+	if dof_attrs:
+		dof_attrs.dof_blur_far_enabled=enabled
+		dof_attrs.dof_blur_near_enabled=enabled
+
 func show_view(i):
 	view_index=posmod(i,config.views.size())
 	var v=config.views[view_index]
 	point(vec(v.eye),vec(v.at),vec(v.get("up",[0,1,0])),v.get("fov",55.))
+	if dof_attrs:
+		var focus=clampf(vec(v.eye).distance_to(vec(v.at)),1.5,16.)
+		dof_attrs.dof_blur_far_distance=focus*1.38
+		dof_attrs.dof_blur_near_distance=maxf(.35,focus*.62)
+		set_dof(true)
 	refresh()
 
 func refresh(note=""):
@@ -161,6 +204,8 @@ func refresh(note=""):
 	if walker:
 		heading.text="SCENON     /     "+profile.hud_label+"       •       WALK"
 		info.text="WASD   Move     ·     Mouse   Look     ·     H   Hide     ·     G or Esc   Edit"
+	if atmosphere_fx:info.text+="     ·     V   Atmosphere"
+	if interact_fx:info.text+="     ·     E   Interact"
 
 func paint(group,key,value):
 	for item in group.get_children():
@@ -209,6 +254,9 @@ func hit(screen):
 
 # World-space translations, a yaw about the centered pivot, and a tint index.
 func state(obj):
+	var uid = str(obj.name)
+	if interact_fx and interact_fx.closed_poses.has(uid):
+		return interact_fx.base_state(uid)
 	return [obj.position.x,obj.position.y,obj.position.z,obj.rotation.y,obj.get_meta("tint",0) if obj.has_meta("tint") else 0]
 
 func snapshot():
@@ -217,13 +265,48 @@ func snapshot():
 		states[str(obj.name)]=state(obj)
 	return states
 
+func sync_auto_light(obj):
+	var uid = str(obj.name)
+	if auto_lights.has(uid):
+		var light = auto_lights[uid]
+		light.global_position = obj.to_global(light.get_meta("source_offset"))
+
+# Mood and switch state are independent. Always rebuild both from the original
+# uniforms, including old shaders which have no separate emission_gain.
+func update_emission(mat, mood_scale=null, lamp_scale=null):
+	if not emission_bases.has(mat):
+		var has_gain = mat.shader.get_shader_uniform_list().any(func(u): return u.name == "emission_gain")
+		var base = {"facet":mat.get_shader_parameter("facet"), "factor":mat.get_shader_parameter("emission_factor"),
+			"gain":mat.get_shader_parameter("emission_gain") if has_gain else null, "has_gain":has_gain}
+		base.make_read_only()
+		emission_bases[mat] = base
+	if mood_scale != null: mood_scales[mat] = mood_scale
+	if lamp_scale != null: lamp_scales[mat] = lamp_scale
+	var original = emission_bases[mat]
+	var illumination = mood_scales.get(mat, 1.0)
+	var switch = lamp_scales.get(mat, 1.0)
+	if original.has_gain:
+		var gain = original.gain if original.gain is float else 1.0
+		mat.set_shader_parameter("emission_gain", gain * switch)
+	if original.factor is Vector3:
+		mat.set_shader_parameter("emission_factor", original.factor * illumination * (1.0 if original.has_gain else switch))
+	if mood_scales.has(mat) and original.facet is Color:
+		var color = original.facet
+		if illumination != 1.0:
+			color = (color.srgb_to_linear() * illumination).linear_to_srgb()
+			color.a = original.facet.a
+		mat.set_shader_parameter("facet", color)
+
 func apply(states):
+	if interact_fx:interact_fx.close_all_doors_instant()
 	for uid in states:
 		var obj=stage.get_node(NodePath(uid))
 		var row=states[uid]
 		obj.position=vec(row)
 		obj.rotation.y=row[3]
 		obj.set_meta("tint",int(row[4]))
+		sync_auto_light(obj)
+		if interact_fx:interact_fx.sync_base_from_node(uid)
 		paint(obj,"tint",palette[int(row[4])])
 	refresh()
 
@@ -247,6 +330,7 @@ func reverse(stack,other):
 
 func change(delta,angle=0.,tint=0):
 	if not selected or not can_edit(str(selected.name)):return
+	if interact_fx:interact_fx.close_all_doors_instant()
 	var p=selected.position+delta
 	var states={}
 	for member in linked(str(selected.name)):
@@ -290,12 +374,15 @@ func open_layout(path):
 
 func walk_start():
 	if not config.has("player"):return
+	set_dof(false)
 	fly=false
 	choose(null)
 	var p=config.player
+	lip_support = null
 	walker=CharacterBody3D.new()
 	walker.collision_layer=0
-	walker.floor_snap_length=.06
+	walker.floor_max_angle = deg_to_rad(MAX_WALK_SLOPE_DEG)
+	walker.floor_snap_length = 0.16
 	add_child(walker)
 	var shape=CollisionShape3D.new()
 	walker.add_child(shape)
@@ -315,19 +402,144 @@ func walk_stop():
 	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
 	refresh()
 
+func walk_surface(body):
+	return body and str(body.get_parent().get_parent().name) in config.get("walk_surfaces", [])
+
+func tread_at(point):
+	var ray = PhysicsRayQueryParameters3D.create(point + Vector3.UP * (STEP_H + .04),
+		point - Vector3.UP * (STEP_H + .04), walker.collision_mask, [walker.get_rid()])
+	var hit = get_world_3d().direct_space_state.intersect_ray(ray)
+	if hit and walk_surface(hit.collider) and hit.normal.y >= FLOOR_Y:
+		return hit
+	return {}
+
+func grounded():
+	return walker.is_on_floor() or lip_support != null
+
+func land(xf, motion, y):
+	# Test the complete capsule sweep and recovery at the proposed landing.
+	var start = xf.origin
+	var lift = maxf(0., y + .002 - xf.origin.y)
+	if lift > 0. and walker.test_move(xf, Vector3.UP * lift):
+		return false
+	xf.origin.y += lift
+	if walker.test_move(xf, motion):
+		return false
+	xf.origin += motion
+	if y < xf.origin.y - .0021:
+		var down = KinematicCollision3D.new()
+		if not walker.test_move(xf, Vector3.DOWN * (xf.origin.y - y + .01), down):
+			return false
+		if down.get_normal().y < FLOOR_Y or not walk_surface(down.get_collider()):
+			return false
+		xf.origin += down.get_travel()
+	else:
+		var query = PhysicsShapeQueryParameters3D.new()
+		var capsule = walker.get_child(0)
+		query.shape = capsule.shape
+		query.transform = xf * capsule.transform
+		query.exclude = [walker.get_rid()]
+		if get_world_3d().direct_space_state.intersect_shape(query, 1):
+			return false
+	var horizontal = Vector2(xf.origin.x - start.x, xf.origin.z - start.z)
+	if horizontal.length() > motion.length() + .01:
+		return false
+	walker.position = xf.origin
+	walker.velocity.y = 0
+	walker.apply_floor_snap()
+	return true
+
+func plane_y_at(hit, lip):
+	return hit.position.y + (hit.normal.x * (hit.position.x - lip.x)
+		+ hit.normal.z * (hit.position.z - lip.z)) / hit.normal.y
+
+func try_step(before, motion):
+	for i in walker.get_slide_collision_count():
+		var contact = walker.get_slide_collision(i)
+		for j in contact.get_collision_count():
+			var body = contact.get_collider(j)
+			var normal = contact.get_normal(j)
+			if not walk_surface(body) or normal.y < -.01 or normal.y >= FLOOR_Y or normal.dot(motion) >= 0:
+				continue
+			# Probe just inside this lip. Capsule travel alone underestimates the rise.
+			var lip = contact.get_position(j)
+			var sample = lip - Vector3(normal.x, 0, normal.z).normalized() * .004
+			sample.y = before.origin.y
+			var hit = tread_at(sample)
+			if not hit or hit.collider != body:
+				continue
+			# Both rays hit away from the riser. Compare the two planes at
+			# the contact XZ, even when the approach descends under the capsule.
+			var lip_y = plane_y_at(hit, lip)
+			var source = tread_at(before.origin)
+			if not source:
+				continue
+			var rise = lip_y - plane_y_at(source, lip)
+			if rise <= .005 or rise > STEP_H + .000001:
+				continue
+			var landing_y = maxf(hit.position.y, lip_y)
+			var toe = before.origin + motion - lip
+			if Vector2(toe.x, toe.z).length() > config.player.radius + walker.safe_margin:
+				continue
+			if land(before, motion, landing_y):
+				assisted_contact = {"slide": i, "body": body, "point": lip,
+					"normal": normal, "low": before.origin.y, "high": landing_y}
+				lip_support = hit
+				return
+
+func accepted_riser(slide, index, contact):
+	# The lip and the vertical face can both generate points on the same
+	# riser. Match only that vertical line, within the measured step span.
+	if assisted_contact == null or slide != assisted_contact.slide:
+		return false
+	var point = contact.get_position(index)
+	var offset = point - assisted_contact.point
+	return contact.get_collider(index) == assisted_contact.body \
+		and Vector2(offset.x, offset.z).length() < .0001 \
+		and point.y >= assisted_contact.low - .0001 and point.y <= assisted_contact.high + .0001 \
+		and contact.get_normal(index).dot(assisted_contact.normal) > .999
+
 func walk_step(delta,move):
 	var right=Vector3(cam.basis.x.x,0,cam.basis.x.z).normalized()
 	var drive=(right*move.x+right.cross(Vector3.UP)*move.z).normalized()*1.55
 	var drop=-.25 if walker.is_on_floor() else walker.velocity.y-9.81*delta
 	walker.velocity=drive+Vector3.UP*drop
+	var before = walker.transform
+	var was_grounded = grounded()
+	var previous = lip_support
+	lip_support = null
+	assisted_contact = null
 	walker.move_and_slide()
+	var motion = drive * delta
+	if was_grounded and move != Vector3.ZERO and walker.is_on_wall():
+		try_step(before, motion)
+	if was_grounded and not grounded():
+		# While the rounded toe crosses the lip, keep the same verified tread
+		# under the footprint. Never advance farther than this tick's motion.
+		var dest = before.origin + motion
+		if previous and Vector2(dest.x - previous.position.x, dest.z - previous.position.z).length() <= config.player.radius:
+			var support = tread_at(previous.position)
+			if support and support.collider == previous.collider and land(before, motion, support.position.y):
+				lip_support = support
+		if not grounded():
+			var hit = tread_at(dest)
+			if hit and before.origin.y - hit.position.y > .005 and before.origin.y - hit.position.y <= STEP_H:
+				# The trailing edge can still be resting on the upper tread.
+				var rear = tread_at(dest - motion.normalized() * config.player.radius)
+				if rear and rear.position.y > hit.position.y and rear.position.y - hit.position.y <= STEP_H:
+					if land(before, motion, rear.position.y):
+						lip_support = rear
+				else:
+					land(before, motion, hit.position.y)
 	cam.position=walker.position+eye_offset
-	if walker.position.y<config.player.feet[1]-2.0:
+	var min_y = float(config.player.get("min_walk_y", config.player.feet[1] - 2.0))
+	if walker.position.y < min_y:
 		walk_stop()
 		show_view(0)
 
 func _physics_process(delta):
 	if not walker:return
+	if interact_fx and interact_fx.has_modal_or_seat():return
 	walk_step(delta,movement())
 
 func movement():
@@ -341,9 +553,23 @@ func _process(delta):
 
 func _unhandled_input(e):
 	if film:return
+	if not fly and e is InputEventKey and e.pressed and not e.echo:
+		if e.keycode==KEY_V and atmosphere_fx:
+			atmosphere_fx.set_enabled(not atmosphere_fx.is_enabled())
+			refresh()
+			return
+		if e.keycode==KEY_E and interact_fx:
+			interact_fx.trigger_nearest()
+			refresh()
+			return
+		if e.keycode==KEY_ESCAPE and interact_fx and interact_fx.dismiss_modal_or_seat():
+			refresh()
+			return
+	if interact_fx and interact_fx.has_modal_or_seat():return
 	if e is InputEventMouseButton and not walker:
 		if e.button_index==MOUSE_BUTTON_RIGHT:
 			fly=e.pressed
+			if fly:set_dof(false)
 			Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if fly else Input.MOUSE_MODE_VISIBLE
 		elif e.button_index==MOUSE_BUTTON_LEFT and e.pressed and not fly:
 			choose(hit(e.position))

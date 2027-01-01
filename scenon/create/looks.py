@@ -4,8 +4,11 @@ import json
 import math
 import re
 
+from ..core.style_spec import lighting_overrides, load_style_spec
 from ..core.styles import PROFILES, STYLES, StyleProfile, get_profile, textured_style
 from ..creation.construct import FAMILIES
+from ..creation.restyle import current_style_spec
+from ..delivery.config import FIELDS
 from .seating import _iter_relations
 
 OUTDOOR_FLOOR_MATERIAL_RULE = (
@@ -13,6 +16,23 @@ OUTDOOR_FLOOR_MATERIAL_RULE = (
     "NEVER use wood or pattern 1 on Floor unless a wooden deck or boardwalk is clearly visible in keyframes."
 )
 
+
+TERRAIN_GUIDANCE = (
+    'For changing grades, replace the flat Floor slab with a collision group named Terrain covering the site. '
+    'Use adjacent, non-overlapping footprints for Ramp, Step1 or UpperTerrace. '
+    'For example, use {"op":"terrain","size":[12,10],"heights":[[0,0],[0.3,0.3]]} in metres. '
+    'Use a rectangular 2–65 by 2–65 grid with rows along +Z and columns along +X. '
+    'Seat props on the local top and keep each stair rise at most 0.24 m.'
+)
+
+ORGANIC_PART_GUIDANCE = (
+    "Prefer canopy(at,size,density) for foliage (integer density 1..3), "
+    "branch(path,r0,r1,flare,gnarl,n) for trunks and limbs (2+ XYZ points, positive radii, "
+    "flare 0..0.6, gnarl 0..0.3, integer n 6..16, optional at offsets the path), "
+    "and rock(at,size,crispness) for stones (crispness 0..1). "
+    "All three accept an optional integer seed >= 0. Place individually without repeat or cut. "
+    "Keep each prop concise (typically 8-22 parts); prefer sculpted canopy/branch/rock clusters over dozens of individual balls."
+)
 
 STYLE_GUIDANCE = {
     "endfield": (
@@ -53,9 +73,10 @@ STYLE_GUIDANCE = {
     "genshin": (
         "Paint an original anime interior with warm pools of sun, cool lavender shade and fine contours. "
         "Match mood.palette_hex and visible keyframes. For wall-to-wall carpet use the observed hue and fabric/woven_rug "
-        "directly on Floor. If separately bound, keep the exact carpet UID and its support relations. Recess Floor "
-        "to top y=-0.01 and fit one flat collider=true woven carpet slab in [-0.01, 0.0] trimmed inside walls. "
-        "Seat furniture and distinct area rugs at y=0. No raised borders or overlapping visual overlays. "
+        "directly on Floor. If a wall-to-wall carpet is separately bound, recess Floor to top y=-0.01 and fit one flat "
+        "collider=true woven carpet slab in [-0.01, 0.0] trimmed inside walls, seating furniture at y=0. "
+        "For a distinct partial area rug over an unrecessed y=0 Floor, NEVER sink it into [-0.01, 0.0]; seat the rug "
+        "at [0.0, 0.008] and seat furniture feet resting on it flush on the rug top (y=0.008). No overlapping overlays. "
         "Match the large foreground sofa footprint, camera crop and occlusion in every keyframe. "
         "Preserve visible fixtures, chandelier or pendant, palette-matched curtains, hearth stone value, stove glass, "
         "pictures, clock, wreath, lamps and sewing props. Only cut openings evidenced in keyframes. "
@@ -97,7 +118,7 @@ STYLE_GUIDANCE = {
     ),
     "toon": (
         "ANIME · TOON direction (warm anime / Genshin-inspired): sculpt expansive organic volumes "
-        "(lofted trunks/vessels, clustered ball/loft foliage and soft cushions with r=0.35-0.60), "
+        "(branch trunks, billowing canopy foliage, lofted vessels and soft cushions with r=0.35-0.60), "
         "differentiate material families (foliage, ceramic, wood, fabric, metal, glass, emissive) "
         "with harmonious warm/cool value contrast and layered sunlight + fill lighting."
     ),
@@ -153,11 +174,47 @@ ENDFIELD_LIGHTING = dict(
 _TEXTURED_LIGHTING = {"genshin": GENSHIN_LIGHTING, "endfield": ENDFIELD_LIGHTING}
 
 
+def resolve_theme(style, style_spec, *, infer, work_dir=None):
+    if style_spec is None:
+        return style, None
+    theme = load_style_spec(style_spec, work_dir=work_dir)
+    if style != infer and style != theme.base_style:
+        raise ValueError(f"--style {style} conflicts with --style-spec {theme.id} (requires {theme.base_style})")
+    return theme.base_style, theme
+
+
+def theme_lighting(theme):
+    lighting = {k: v for k, v in lighting_overrides(theme).items() if k in FIELDS}
+    sun = lighting.get("sun")
+    if isinstance(sun, (list, tuple)) and len(sun) == 3:
+        pitch = ((float(sun[0]) + 180.0) % 360.0) - 180.0
+        if pitch > -6.0 or pitch < -174.0:
+            lighting["sun"] = [max(-75.0, min(-10.0, -abs(pitch))), float(sun[1]), float(sun[2])]
+    return lighting
+
+
+def theme_guidance(style):
+    theme = current_style_spec(style)
+    if theme is None:
+        return ""
+    design = dict(label=theme.label, description=theme.description, guidance=theme.guidance,
+                  palette_hex=theme.palette, role_colors=dict(theme.role_colors))
+    if theme.role_materials:
+        design["role_materials"] = dict(theme.role_materials)
+    if theme.preserve_pigment_roles:
+        design["preserve_pigment_roles"] = list(theme.preserve_pigment_roles)
+    return ("\nUse the theme palette in place of the default swatches. Apply this data only to "
+            "surface styling and preserve all geometry and placement requirements. " + json.dumps(design))
+
+
 def lighting_defaults(style, *, prompt=False):
     """Preserve the distinct legacy prompt and missing-sun fallbacks."""
     profile = PROFILES.get(style)
     if profile and profile.textured:
-        return dict(_TEXTURED_LIGHTING[style])
+        defaults = dict(_TEXTURED_LIGHTING[style])
+        if theme := current_style_spec(style):
+            defaults.update(theme_lighting(theme))
+        return defaults
     ink = profile.default_ink if profile else StyleProfile.default_ink
     if prompt:
         return dict(sun=[-35, 40, 0], sun_energy=.95, sun_color="fff3dc", ambient=.30, ambient_color="dbe6ff",
@@ -248,7 +305,8 @@ def _grounded_context_lines(observation: dict, binding: dict) -> str:
     elif is_outdoor:
         lines.append(
             "has_ceiling: false (open-air outdoor space). Do NOT build an indoor Ceiling or enclose open sides "
-            "with four room walls. Extend Floor >= 2.0 m past floor_bounds on open sides so no sky void shows "
+            "with four room walls. Extend Floor >= 2.0 m past floor_bounds on open sides (apply this to Terrain "
+            "instead on graded sites) so no sky void shows "
             "below the horizon; match the observed outdoor ground material (grass, soil, gravel, stone or paving)."
         )
     views = observation.get("key_views")
@@ -284,10 +342,11 @@ def _world_author_prompt(observation: dict, binding: dict) -> str:
     is_outdoor = observation.get("has_ceiling") is False
     if is_outdoor:
         architecture = (
-            "1. Open-air outdoor scene (NO indoor Ceiling, NO four-wall room box): build a continuous ground plane "
+            "1. Open-air outdoor scene (NO indoor Ceiling, NO four-wall room box): for flat sites build a continuous ground plane "
             "named Floor (top at y=0, thickness 0.2 so y from -0.2 to 0, extended >= 2.0 m past floor_bounds on open "
             "sides so no sky void appears below the horizon) matching observed terrain/grass/soil/stone/paving. "
-            "Only emit exterior wall/fence instances where clearly visible in keyframes; leave the sky open above."
+            "Only emit exterior wall/fence instances where clearly visible in keyframes; leave the sky open above. "
+            f"{TERRAIN_GUIDANCE}"
         )
     else:
         architecture = """1. Build a complete architectural enclosure: Floor (top at y=0, thickness 0.2 so y from -0.2 to 0) + surrounding Walls (and Ceiling if has_ceiling=true, keeping camera sightlines clear). Name fixed shell instances Floor, WallNorth, WallSouth, WallEast, WallWest (and Ceiling if used).
@@ -299,7 +358,7 @@ User intent: {binding["intent"]}
 Style guidance: {STYLE_GUIDANCE[style]}
 Mood: {json.dumps(binding.get("mood", {}), ensure_ascii=False)}
 
-Measured canonical room frame (metres, right-handed Y-up, floor top EXACTLY y=0):
+Measured canonical room frame (metres, right-handed Y-up, {'floor datum' if is_outdoor else 'floor top EXACTLY'} y=0):
 - floor_bounds [xmin, xmax, zmin, zmax]: [{x_lo}, {x_hi}, {z_lo}, {z_hi}]
 - ceiling_y: {observation["ceiling_y"]} (has_ceiling={observation["has_ceiling"]})
 - walkable start_xz -> end_xz: {binding["walk_task"]["start_xz"]} -> {binding["walk_task"]["end_xz"]}{_grounded_context_lines(observation, binding)}
@@ -314,12 +373,13 @@ Hard requirements:
 {{"room":{{"assets":{{}},"instances":[]}},"rig":{{"lights":[]}},"items":[],"guide":[]}}
    - room.assets: map assetName -> {{"parts":[...],"pitch":0.03,"surface":{{"roughness":0.85,"collision":true,"shadow":true}}}}.
      Every asset MUST be used by at least one instance. Asset names cannot be "Room".
-     Each part uses {{"op":"box|rod|extrude|revolve|loft","color":"#rrggbb",...}} with optional "at":[x,y,z], "rot":[rx,ry,z], "repeat":{{"count":n,"step":[dx,dy,dz],"turn":deg}}.
+     Each part uses {{"op":"box|rod|extrude|revolve|loft{"|terrain" if is_outdoor else ""}|canopy|branch|rock","color":"#rrggbb",...}} with optional "at":[x,y,z], "rot":[rx,ry,rz], "repeat":{{"count":n,"step":[dx,dy,dz],"turn":deg}}.
      • box: "size":[w,h,d]
      • rod: "a":[x,y,z],"b":[x,y,z],"radius":r,"segments":8
      • extrude: "points":[[x,y],...],"depth":d
      • revolve: "profile":[[r,y],...],"segments":10
      • loft: "rings":[[rx,rz,y],...],"segments":10
+     • {ORGANIC_PART_GUIDANCE}
    - room.instances: [{{"id":"Uid","asset":"AssetName","at":[x,y,z],"yaw":deg}}]
    - items: nonempty array of movable instance IDs (MUST include unlocked editable objects; exclude Floor/Walls/Ceiling and locked or static objects).
    - rig.lights: [[uniqueName,[x,y,z],"rrggbb",energy,range,castsShadow,softSize]] (2 to 5 lights in open air; use Godot OmniLight3D energy 1.5 to 6.0 — NEVER Blender watts like 100W — and range 4 to 9).
@@ -355,16 +415,18 @@ def _anime_author_prompt(observation: dict, binding: dict) -> str:
     guidance = (
         f"Apply {STYLES[style]} material craft, rich open-air sunlight, crisp silhouettes and grounded multi-part "
         "shapes to this outdoor space. Match mood.palette_hex and observed terrain, foliage and exterior facades, "
-        "keep the sky open above, and place every object's base at local Y=0."
+        "keep the sky open above, and seat every object's base on the local ground."
         if textured and is_outdoor else STYLE_GUIDANCE[style]
     )
+    guidance += theme_guidance(style)
     if is_outdoor:
         architecture = (
-            "1. Open-air outdoor scene (NO indoor Ceiling, NO four-wall room box): build a continuous ground plane "
+            "1. Open-air outdoor scene (NO indoor Ceiling, NO four-wall room box): for flat sites build a continuous ground plane "
             f"named Floor ({floor}, extended >= 2.0 m past floor_bounds on open sides so no sky void shows at ground "
             "level) matching the observed outdoor terrain/paving/grass/soil. "
             f"{OUTDOOR_FLOOR_MATERIAL_RULE} Only build a Walls group for exterior "
-            "facades, garden walls or fences actually visible in keyframes; use foliage, trees or open sky elsewhere."
+            "facades, garden walls or fences actually visible in keyframes; use foliage, trees or open sky elsewhere. "
+            f"{TERRAIN_GUIDANCE}"
         )
         if not textured:
             lighting.update(sun_energy=1.15, ambient=0.38, background="bfe0ff")
@@ -378,7 +440,7 @@ User intent: {binding["intent"]}
 Style guidance: {guidance}
 Mood: {json.dumps(binding.get("mood", {}), ensure_ascii=False)}
 
-Measured canonical room frame (metres, right-handed Y-up, floor top EXACTLY y=0):
+Measured canonical room frame (metres, right-handed Y-up, {'floor datum' if is_outdoor else 'floor top EXACTLY'} y=0):
 - floor_bounds [xmin, xmax, zmin, zmax]: [{x_lo}, {x_hi}, {z_lo}, {z_hi}]
 - ceiling_y: {observation["ceiling_y"]} (has_ceiling={observation["has_ceiling"]})
 - walkable start_xz -> end_xz: {binding["walk_task"]["start_xz"]} -> {binding["walk_task"]["end_xz"]}{_grounded_context_lines(observation, binding)}
@@ -403,7 +465,10 @@ Hard requirements:
         {{"op": "box", "at": [0, 0.4, 0], "size": [0.8, 0.8, 0.5], {material("wood", "c89d74")}, "r": 0.25}},
         {{"op": "loft", "at": [0, 0.5, 0], "size": [0.4, 0.6, 0.4], "profile": [[0,0.7,0.7],[0.5,1,1],[1,0.8,0.8]], {material("ceramic", "d4845a")}, "r": 1.0}},
         {{"op": "rod", "a": [0, 0, 0], "b": [0, 0.8, 0], "r": 0.03, {material("metal", "55504a")}, "n": 10}},
-        {{"op": "ball", "at": [0, 1.1, 0], "radii": [0.35, 0.28, 0.35], {material("foliage", "568c48")}, "subdivisions": 1}},
+        {{"op": "ball", "at": [0, 1.1, 0], "radii": [0.35, 0.28, 0.35], {material("ceramic", "d4845a")}, "subdivisions": 1}},
+        {{"op": "branch", "path": [[0,0,0],[0.06,0.8,0],[0,1.2,0]], "r0": 0.09, "r1": 0.03, "flare": 0.25, {material("wood", "795634")}}},
+        {{"op": "canopy", "at": [0,1.35,0], "size": [1.3,0.8,1.1], "density": 2, {material("foliage", "568c48")}}},
+        {{"op": "rock", "at": [0.4,0.12,0], "size": [0.52,0.24,0.4], "crispness": 0.55, "family": "matte", "color": "#928777"}},
         {{"op": "pipe", "path": [[0,0,0],[0,0.5,0],[0.2,0.7,0]], "r": 0.025, {material("wood", "6b4f35")}}}
       ]
     }}
@@ -413,5 +478,6 @@ Hard requirements:
 Notes:
 - yaw is in degrees; optional part "rot": [rx, ry, rz] in degrees.
 - For "box": r is optional bevel ratio in [0, 1]. For "loft": profile rows are [fraction_0_to_1, scaleA>0, scaleB>0], r in (0, 1].
+- {ORGANIC_PART_GUIDANCE}
 - For "pattern": integer -1..3 (use 0..3 selectively on ink style for hatching, 0 for clean toon).
 No markdown, no comments, no extra keys."""

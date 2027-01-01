@@ -3,6 +3,8 @@ from concurrent.futures import Future
 from http.client import HTTPResponse, LineTooLong
 from io import BufferedReader, RawIOBase
 import ipaddress
+import os
+from pathlib import Path
 import re
 import socket
 import ssl
@@ -107,7 +109,11 @@ def resolve_url(url, resolve_fn, *, deadline, now_fn=time.monotonic):
     except TimeoutError:
         raise
     except (OSError, ValueError, TypeError, IndexError):
-        raise ValueError("Cannot resolve provider host") from None
+        error = ValueError("Cannot resolve provider host")
+    else:
+        error = None
+    if error is not None:
+        raise error
     if host == "localhost":
         safe = all(ip.is_loopback for ip in ips)
     elif host in LOOPBACK:
@@ -167,9 +173,34 @@ class NoRedirects(HTTPRedirectHandler):
         return None
 
 
+def _ssl_context() -> ssl.SSLContext:
+    paths = ssl.get_default_verify_paths()
+    if paths.openssl_cafile_env in os.environ or paths.openssl_capath_env in os.environ:
+        env_file = os.environ.get(paths.openssl_cafile_env) or None
+        env_dir = os.environ.get(paths.openssl_capath_env) or None
+        if env_file and not Path(env_file).is_file():
+            raise ssl.SSLError(f"Configured {paths.openssl_cafile_env} does not exist")
+        if env_dir and not Path(env_dir).is_dir():
+            raise ssl.SSLError(f"Configured {paths.openssl_capath_env} does not exist")
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.check_hostname = True
+        if env_file or env_dir:
+            ctx.load_verify_locations(cafile=env_file, capath=env_dir)
+        return ctx
+    ctx = ssl.create_default_context()
+    if paths.cafile or paths.capath:
+        return ctx
+    for candidate in ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"):
+        if Path(candidate).is_file():
+            ctx.load_verify_locations(cafile=candidate)
+            return ctx
+    return ctx
+
+
 class _DirectHandler(HTTPSHandler, HTTPHandler):
     def __init__(self):
-        super().__init__(context=ssl.create_default_context())
+        super().__init__(context=_ssl_context())
 
     def do_open(self, http_class, req, **kwargs):
         def remaining():

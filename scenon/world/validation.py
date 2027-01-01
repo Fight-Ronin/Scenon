@@ -5,6 +5,8 @@ import numpy as np
 
 from scenon.core.collision import collisions, intersects
 from scenon.core.scene import Scene
+from scenon.core.terrain import validate_instance
+from .ops import _part_transforms
 from .primitives import ident, STYLES
 
 
@@ -30,8 +32,15 @@ def _validate_solid(name, a):
     require(isinstance(a, dict) and set(a) <= {'pitch', 'surface', 'parts'}
             and isinstance(a.get('parts'), list) and 1 <= len(a['parts']) <= 512,
             f'{name}: invalid asset fields')
-    require(all(isinstance(p, dict) and p.get('op') in ('box', 'rod', 'loft', 'revolve', 'extrude')
+    require(all(isinstance(p, dict) and p.get('op') in ('box', 'rod', 'loft', 'revolve', 'extrude', 'terrain')
                 for p in a['parts']), f'{name}: only solid primitives supported')
+    pending = list(a["parts"])
+    while pending:
+        part = pending.pop()
+        if part.get("op") == "terrain":
+            _part_transforms(part)
+        elif isinstance(part.get("cut"), list):
+            pending.extend(cut for cut in part["cut"] if isinstance(cut, dict))
     surface = a.get('surface', {})
     require(isinstance(surface, dict) and set(surface) <= {'emission', 'unlit', 'shadow', 'roughness', 'collision'},
             f'{name}: invalid surface')
@@ -93,6 +102,8 @@ def validate(doc):
         at = row.get('at',[0,0,0])
         require(isinstance(at, list) and len(at)==3 and all(type(x) in (int,float) for x in at)
                 and type(row.get('yaw',0)) in (int,float) and row['asset'] in assets, f'{uid}: invalid position or asset')
+        if any(p["op"] == "terrain" for p in assets[row["asset"]]["parts"]):
+            validate_instance(row)
         mapping[uid]=row['asset']
     excluded = rig.get("ornament", {}).get("exclude", [])
     require(isinstance(excluded, list) and all(isinstance(uid, str) and uid in mapping for uid in excluded)

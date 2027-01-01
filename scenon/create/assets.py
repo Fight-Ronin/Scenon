@@ -6,7 +6,7 @@ import json
 import math
 from pathlib import Path
 import re
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from typing import Protocol
 
 import cv2
@@ -21,11 +21,18 @@ from ..core.scene import Scene
 from ..core.styles import PROFILES, get_profile, textured_style
 from ..creation import hero_library
 from ..creation.construct import industrial_profile, pack_profile
-from ..creation.hero import DEFAULT_HERO_STYLE, MAX_HERO_BYTES, MAX_IMAGE_EDGE, AssetPlan, fit_asset
+from ..creation.hero import (
+    DEFAULT_HERO_STYLE, MAX_HERO_BYTES, MAX_IMAGE_EDGE, AssetPlan, cloud_fit_candidates, fit_asset, verify_normalization,
+)
 from ..creation.hero_sanitize import SANITIZER_VERSION, sanitize_generated_glb
 from ..creation.observe import Capture
+from ..creation.restyle import current_style_spec
 from ..delivery.textures import texture_manifest
-from .author import _is_arch_uid, compile_spec
+from .author import _is_arch_uid, compile_spec, fixed_uids, spec_envelopes
+from .edit_io import _atomic as _atomic
+from .hero_concept import (
+    VerifiedCapture, crop_pixels, is_non_focal_uid, render_mesh_concept, theme_hero_brief, verified_capture,
+)
 from .refine_gates import _locked_snapshot, _locked_unchanged, diagnose, regression
 
 BUNDLED = Path(hero_library.__file__).parent
@@ -35,7 +42,13 @@ SEED = 8502
 FALLBACK = "procedural_uv_fallback"
 LOCAL = "local_library"
 CLOUD = "cloud_concept_3d"
+_UNSET = object()
 _INDEX_ERRORS = (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError)
+
+
+def _single_view_provider(provider) -> bool:
+    mesh = getattr(provider, "mesh_provider", provider)
+    return getattr(mesh, "provider_id", None) in ("meshy", "tripo")
 
 
 class HeroAssetProvider(Protocol):
@@ -48,19 +61,6 @@ class HeroAssetProvider(Protocol):
 
 def _canonical(data):
     return json.dumps(data, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
-
-
-def _atomic(path, data):
-    path = local_file(path.parent, path.name, writing=True)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        temp = Path(f.name)
-        try:
-            f.write(data)
-            f.close()
-            temp.replace(path)
-        finally:
-            temp.unlink(missing_ok=True)
 
 
 def _palette(binding):
@@ -125,9 +125,10 @@ def _color_targets(obj, parts):
     if measured := color(obj):
         kind = _kind(obj)
         primary = family(obj.get("material"))
-        if primary not in ("fabric", "wood"):
-            primary = "fabric" if kind in ("sofa", "armchair") else "wood"
-        targets[primary] = measured
+        if primary in ("fabric", "wood"):
+            targets[primary] = measured
+        elif primary is None and kind in ("sofa", "armchair", "chair", "table", "side_table", "cabinet", "chest"):
+            targets["fabric" if kind in ("sofa", "armchair") else "wood"] = measured
         if kind == "chair":
             targets.setdefault("fabric", measured)
     return targets
@@ -204,20 +205,7 @@ def _local(index, row):
 
 
 def _anchors(obj, capture, frames=None):
-    for anchor in obj.get("lifted_anchors") or ():
-        if not isinstance(anchor, dict):
-            continue
-        i = anchor.get("frame")
-        if type(i) is not int or not 0 <= i < len(capture.frames):
-            continue
-        pixel = anchor.get("pixel")
-        if (not isinstance(pixel, (list, tuple)) or len(pixel) != 2
-                or any(type(n) not in (int, float) for n in pixel)):
-            continue
-        w, h = capture.sizes[i]
-        if not (0 <= pixel[0] < w and 0 <= pixel[1] < h):
-            continue
-        x, y = map(int, pixel)
+    for i, x, y in crop_pixels(obj, capture):
         if frames is not None:
             frames.add(i)
         try:
@@ -268,7 +256,7 @@ def _crop(obj, observation, frames=None, *, capture=None):
     return png.tobytes() if ok and 0 < png.nbytes <= hero_providers.MAX_BYTES else None
 
 
-def _cached(cache, key, pinned=None):
+def _cached(cache, key, pinned=None, *, copy_to=None):
     if not re.fullmatch("[0-9a-f]{64}", key):
         raise ValueError("Invalid request digest")
     record = parse(bounded_bytes(local_file(cache, Path("requests")/key), 1 << 20))
@@ -287,28 +275,48 @@ def _cached(cache, key, pinned=None):
         raw = bounded_bytes(local_file(cache, digest), MAX_HERO_BYTES)
         if sha256(raw).hexdigest() != digest:
             raise ValueError("Corrupt cache bytes")
+        if copy_to is not None:
+            _atomic(copy_to / digest, raw)
+    if copy_to is not None:
+        # Reconstruct from verified fields only, never reopen the mutable record.
+        _atomic(copy_to / "requests" / key, _canonical(dict(request=meta, hashes=hashes)))
     return raw, hashes
 
 
-def _cloud(cache, obj, kind, observation, provider, frames, pin, style):
+def _cloud(cache, obj, kind, observation, provider, frames, pin, style, *, theme=None, fallback_mesh=None,
+           uid=None, verified: object | None = _UNSET):
     pending = None
     if pin and provider is None:
         key = pin["asset_id"]
+        crop_source = pin.get("crop_source", "capture")
         raw, hashes = _cached(cache, key, pin["cache_hashes"])
     else:
-        crop = _crop(obj, observation, frames)
-        if crop is None:
-            raise ValueError("Invalid crop PNG")
-        if style == "endfield":
-            brief = (f"Original industrial sci-fi hard-surface {kind}, isolated multiview sheet. "
-                     "Clean chamfered panels, dark anodized frame, matte PBR, textured static GLB in metres. "
-                     "Declare asset.extras up +Y and front -Z.")
-        else:
-            brief = (f"Original hand-painted {kind}, isolated multiview sheet. "
-                     "Textured static GLB in metres. Declare asset.extras up +Y and front -Z.")
+        crop_source = "capture"
+        try:
+            if verified is _UNSET and ("calibration_sha256" in observation or theme is not None
+                                       or fallback_mesh is not None):
+                verified = verified_capture(observation, objects=[obj])
+            if verified is _UNSET:  # Legacy unthemed creation without a recorded digest.
+                crop = _crop(obj, observation, frames)
+            elif isinstance(verified, VerifiedCapture):
+                crop = _crop(obj, observation, frames, capture=verified)
+            else:
+                raise ValueError("Unverified capture")
+            if crop is None:
+                raise ValueError("Invalid crop PNG")
+        except (KeyError, ValueError, TypeError, OSError, IndexError, OverflowError, cv2.error):
+            if fallback_mesh is None:
+                raise
+            crop = render_mesh_concept(fallback_mesh)
+            crop_source = "canonical_mesh"
+        brief = theme_hero_brief(kind, style, theme, uid=uid, single_view=_single_view_provider(provider))
         request = dict(crop=sha256(crop).hexdigest(), style=style, brief=brief, seed=SEED,
                        provider=provider.provider_id, model=provider.model_version, recipe=VERSION,
                        sanitizer=SANITIZER_VERSION, materials=pack_profile(style)["material_version"], **{"class": kind})
+        if theme is not None:
+            request.update(theme_id=theme.id, theme_sha256=theme.spec_sha256)
+        if crop_source != "capture":
+            request["crop_source"] = crop_source
         config_fingerprint = getattr(provider, "config_fingerprint", None)
         if callable(config_fingerprint):
             request["config_sha256"] = sha256(_canonical(config_fingerprint())).hexdigest()
@@ -330,7 +338,10 @@ def _cloud(cache, obj, kind, observation, provider, frames, pin, style):
             blobs = dict(crop=crop, sheet=sheet, glb=raw)
             hashes = {k: sha256(data).hexdigest() for k,data in blobs.items()}
             pending = (blobs, request)
-    return raw, dict(asset_id=key, cache_hashes=hashes, route=CLOUD), pending
+    decision = dict(asset_id=key, cache_hashes=hashes, route=CLOUD)
+    if crop_source != "capture":
+        decision["crop_source"] = crop_source
+    return raw, decision, pending
 
 
 def _publish(cache, decision, pending):
@@ -385,9 +396,11 @@ def select_focal_uids(binding: dict, scene: Scene, observation: dict, limit: int
     index = _library_index(style, hero_library)
     capture = Capture(observation["capture_dir"], load_sparse=False)
     candidates = {}
+    fixed = fixed_uids(scene.instances, binding)
     for obj in binding["objects"]:
         uid = obj["uid"]
-        if uid not in scene.instances or _is_arch_uid(uid) or not obj.get("lifted_anchors"):
+        if (uid not in scene.instances or uid in fixed or _is_arch_uid(uid)
+                or is_non_focal_uid(uid, _kind(obj)) or not obj.get("lifted_anchors")):
             continue
         target = _envelope(scene.instances[uid])[0]
         if np.isfinite(target).all() and min(target) > 0:
@@ -416,7 +429,7 @@ def explicit_cloud_uids(cloud_uids):
 
 
 def resolve_asset_plan(spec, scene_dir, observation, binding, work_dir, *, hero_library=None,
-                       hero_provider=None, cloud_uids=(), hero_cache=None, resume=False):
+                       hero_provider=None, cloud_uids=(), hero_cache=None, resume=False, theme=None, persist=True):
     """Validate one substitution at a time against the procedural reference and accepted scene."""
     allow = explicit_cloud_uids(cloud_uids)
     work = local_path(work_dir)
@@ -427,20 +440,26 @@ def resolve_asset_plan(spec, scene_dir, observation, binding, work_dir, *, hero_
     index = _library_index(style, hero_library)
     data = procedural_plan(binding, spec).data
     reference = Scene.load(scene_dir)
+    allow = (allow & reference.instances.keys()) - fixed_uids(reference.instances, binding)
     baseline = current = diagnose(scene_dir, observation, binding, style, reference=reference)
     locked = _locked_snapshot(reference, set(baseline["locked"]))
     data["reference"] = _audit(baseline)
     data["binding_sha256"] = sha256(_canonical(binding)).hexdigest()
+    if theme is not None:
+        data.update(style_spec_sha256=theme.spec_sha256, theme_id=theme.id)
     prior = {}
     if resume and path.is_file():
         old = read(path)
         if (old.get("binding_sha256") == data["binding_sha256"] and old.get("recipe_version") == VERSION
                 and old.get("material_version") == data["material_version"]
                 and old.get("style") == data.get("style")
+                and old.get("style_spec_sha256") == data.get("style_spec_sha256")
                 and old.get("harmonization_version") == data["harmonization_version"]):
             prior = old["assets"]
     objects = {o["uid"]: o for o in binding["objects"]}
+    env_by_uid = spec_envelopes(spec, binding, style) if isinstance(spec, dict) and spec.get("groups") else {}
     sources = {}
+    verified = _UNSET
     for uid, row in data["assets"].items():
         old_row = prior.get(uid, {})
         frames = set(old_row.get("provider_crop_frames", []))
@@ -450,36 +469,49 @@ def resolve_asset_plan(spec, scene_dir, observation, binding, work_dir, *, hero_
             continue
         obj = objects[uid]
         kind = _kind(obj)
-        target, offset = _envelope(reference.instances[uid])
+        target, offset = env_by_uid[uid] if uid in env_by_uid else _envelope(reference.instances[uid])
         row["target_span_xyz"] = target.tolist()
         reasons = []
 
         def accept(raw, decision, entry=None, pending=None):
             nonlocal current
-            normalization = fit_asset(raw, target, entry=entry, offset=offset)
-            trial = dict(row, **decision, normalization=normalization, source_sha256=sha256(raw).hexdigest())
-            plan = AssetPlan.freeze(dict(data, assets={**data["assets"], uid: trial}), {**sources, uid: raw})
-            with TemporaryDirectory(prefix="scenon-hero-") as tmp:
-                scene = compile_spec(spec, Path(tmp), binding, style, asset_plan=plan)
-                candidate = Scene.load(scene)
-                ok, why = _locked_unchanged(locked, candidate)
-                if not ok or candidate.instances.keys() != reference.instances.keys():
-                    raise ValueError(why or "Changed object IDs")
-                texture_manifest(scene/"world.glb", read(scene/"world.json"))
-                diag = diagnose(scene, observation, binding, style, reference=reference)
-                why = regression(current, diag, baseline)
-                if why:
-                    raise ValueError(why)
-            if pending:
-                _publish(cache, decision, pending)
-            sources[uid] = raw
-            row.update(trial)
-            current = diag
+            allow_uniform = entry is None and decision.get("route") == CLOUD
+            cands = (cloud_fit_candidates(raw, target, offset) if allow_uniform
+                     else (fit_asset(raw, target, entry=entry, offset=offset),))
+            last_exc = ValueError("No valid hero normalization candidate")
+            for normalization in cands:
+                try:
+                    trial = dict(row, **decision, normalization=normalization, source_sha256=sha256(raw).hexdigest())
+                    plan = AssetPlan.freeze(dict(data, assets={**data["assets"], uid: trial}), {**sources, uid: raw})
+                    with TemporaryDirectory(prefix="scenon-hero-") as tmp:
+                        scene = compile_spec(spec, Path(tmp), binding, style, asset_plan=plan)
+                        candidate = Scene.load(scene)
+                        ok, why = _locked_unchanged(locked, candidate)
+                        if not ok or candidate.instances.keys() != reference.instances.keys():
+                            raise ValueError(why or "Changed object IDs")
+                        texture_manifest(scene/"world.glb", read(scene/"world.json"))
+                        diag = diagnose(scene, observation, binding, style, reference=reference)
+                        why = regression(current, diag, baseline)
+                        if why:
+                            raise ValueError(why)
+                    if pending:
+                        _publish(cache, decision, pending)
+                    sources[uid] = raw
+                    row.update(trial)
+                    current = diag
+                    return
+                except Exception as exc:
+                    last_exc = exc
+            raise last_exc
 
         pin = old_row if old_row.get("route") == CLOUD else None
         if profile.cloud_heroes and ((pin and hero_provider is None) or (hero_provider is not None and uid in allow)):
             try:
-                raw, decision, pending = _cloud(cache, obj, kind, observation, hero_provider, frames, pin, style)
+                if (hero_provider is not None and verified is _UNSET
+                        and ("calibration_sha256" in observation or theme is not None)):
+                    verified = verified_capture(observation, objects=(objects[u] for u in allow & objects.keys()))
+                raw, decision, pending = _cloud(cache, obj, kind, observation, hero_provider, frames, pin, style,
+                                                theme=theme, uid=uid, verified=verified)
                 accept(raw, decision, pending=pending)
             except Exception as exc:
                 # Provider exceptions may contain credentials. Never serialize their text.
@@ -504,8 +536,16 @@ def resolve_asset_plan(spec, scene_dir, observation, binding, work_dir, *, hero_
     data["provider_crop_frames"] = sorted({i for row in data["assets"].values() for i in row["provider_crop_frames"]})
     data["accepted"] = _audit(current)
     plan = AssetPlan.freeze(data, sources)
-    _atomic(path, plan.document)
+    if persist:
+        _atomic(path, plan.document)
     return plan
+
+
+def _pin_library_style(pin, source_style):
+    # Older Endfield checkpoints explicitly remapped Genshin charts.
+    if source_style == "endfield" and pin.get("industrial_override") is True:
+        return "genshin"
+    return pin.get("library_style", source_style)
 
 
 def replay_asset_plan(source_plan: dict, spec: dict, binding: dict, *,
@@ -515,10 +555,19 @@ def replay_asset_plan(source_plan: dict, spec: dict, binding: dict, *,
     if (source_plan.get("recipe_version") != VERSION or source_plan.get("style", "genshin") != source_style
             or source_plan.get("binding_sha256") != sha256(_canonical(original)).hexdigest()):
         raise ValueError("Asset plan does not match the source binding or recipe")
-    data = procedural_plan(dict(binding, style=target_style), spec).data
+    target = dict(binding, style=target_style)
+    data = procedural_plan(target, spec).data
+    data["style"] = target_style
+    data["binding_sha256"] = sha256(_canonical(target)).hexdigest()
     if source_plan["assets"].keys() != data["assets"].keys():
         raise ValueError("Incomplete asset plan UID inventory")
     objects = {o["uid"]: o for o in binding["objects"]}
+    has_heroes = any(p.get("route") != FALLBACK for p in source_plan["assets"].values())
+    envelopes = None
+    if has_heroes:
+        if not isinstance(spec, dict) or not spec.get("groups"):
+            raise ValueError("Offline replay of hero assets requires spec geometry")
+        envelopes = spec_envelopes(spec, binding, source_style)
     sources = {}
     for uid, pin in source_plan["assets"].items():
         row = data["assets"][uid]
@@ -537,10 +586,12 @@ def replay_asset_plan(source_plan: dict, spec: dict, binding: dict, *,
             if sha256(raw).hexdigest() != pin["source_sha256"]:
                 raise ValueError(f"Changed cloud asset for {uid}")
             row.update(cache_hashes=hashes, provider_crop_frames=pin.get("provider_crop_frames", []))
+            if "crop_source" in pin:
+                row["crop_source"] = pin["crop_source"]
         elif pin["route"] == LOCAL:
-            # Older Endfield checkpoints explicitly remapped Genshin charts.
-            legacy = source_style == "endfield" and pin.get("industrial_override") is True
-            library_style = "genshin" if legacy else source_style
+            library_style = _pin_library_style(pin, source_style)
+            if not isinstance(library_style, str) or not textured_style(library_style):
+                raise ValueError(f"Unknown bundled hero style for {uid}")
             index = _library_index(library_style)
             candidates = _ranked(index, _kind(objects[uid]), np.asarray(pin["target_span_xyz"], float), library_style)
             matches = [e for e in candidates if e["id"] == pin["asset_id"] and e["sha256"] == pin["source_sha256"]]
@@ -548,18 +599,28 @@ def replay_asset_plan(source_plan: dict, spec: dict, binding: dict, *,
                 raise ValueError(f"Missing or changed bundled hero for {uid}")
             entry = matches[0]
             raw = _local(index, entry)
+            if library_style != target_style:
+                row["library_style"] = library_style
             if target_style == "endfield" and _library_style(index) == "genshin":
                 row["industrial_override"] = True
         else:
             raise ValueError(f"Unknown asset route for {uid}")
-        fit = pin["normalization"]
-        offset = np.asarray(fit["offset"], float)
-        if (offset.shape != (3,) or not np.isfinite(offset).all()
-                or fit_asset(raw, pin["target_span_xyz"], entry=entry, offset=offset) != fit):
-            raise ValueError(f"Changed normalization for {uid}")
+        if uid not in envelopes:
+            raise ValueError(f"Missing spec envelope for {uid}")
+        expected_target, expected_offset = envelopes[uid]
+        verify_normalization(raw, pin, entry=entry, expected_target=expected_target, expected_offset=expected_offset)
         sources[uid] = raw
         row.update({k: pin[k] for k in ("route", "asset_id", "normalization", "source_sha256", "target_span_xyz")})
     data["provider_crop_frames"] = source_plan.get("provider_crop_frames", [])
-    if source_style == target_style and source_plan.get("material_version") == data["material_version"]:
+    if theme := current_style_spec(target_style):
+        data["theme_id"] = theme.id
+    elif (source_style == target_style and (sources or "theme_id" in source_plan)
+          or any(row["route"] == CLOUD for row in data["assets"].values())):
+        # Older pins may carry only the spec digest. A procedural palette alone is not a pin.
+        data.update({k: source_plan[k] for k in ("theme_id", "style_spec_sha256", "theme_sha256") if k in source_plan})
+    # A same-style theme still needs the target palette. All source pins and
+    # placements have already been verified above, including on this path.
+    if (source_style == target_style and source_plan.get("material_version") == data["material_version"]
+            and "style_spec_sha256" not in source_plan and "style_spec_sha256" not in data):
         data = source_plan
     return AssetPlan.freeze(data, sources)

@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Scenon — Spatial Exhibition</title>
-  <meta name="description" content="Explore interactive, editable stylized 3D worlds built by Scenon — Anime Toon, Comic Ink, Voxel, Low Poly, Genshin, and Endfield live in WebGL2." />
-  <meta property="og:title" content="Scenon — Spatial Exhibition" />
-  <meta property="og:description" content="Interactive stylized 3D worlds reconstructed from video and photos. Drag props, rotate furniture, walk verified corridors, and compare live in your browser." />
+  <title>Scenon 9.0 — Spatial Exhibition</title>
+  <meta name="description" content="Explore six editable WebGL2 worlds, from Citrus Attic to Meadow Courtyard. Slide the curtain to see how two Scenon edits transformed a bistro." />
+  <meta property="og:title" content="Scenon 9.0 — Spatial Exhibition" />
+  <meta property="og:description" content="Six interactive worlds reconstructed from video and photos. Drag props, rotate furniture, walk verified corridors, and compare live in your browser." />
   <meta property="og:type" content="website" />
   <meta property="og:image" content="assets/og-preview.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Scenon — Spatial Exhibition" />
-  <meta name="twitter:description" content="Interactive stylized 3D worlds live in WebGL2 — Anime Toon, Comic Ink, Voxel, Low Poly, Genshin, and Endfield." />
+  <meta name="twitter:title" content="Scenon 9.0 — Spatial Exhibition" />
+  <meta name="twitter:description" content="Explore six WebGL2 worlds and compare Theme Packs in Meadow Courtyard and Bistro Edit." />
   <meta name="twitter:image" content="assets/og-preview.jpg" />
   <link rel="icon" href="data:," />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -938,11 +938,8 @@
       font-size: 10px;
       line-height: 1.4;
       color: var(--ink);
-      white-space: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
+      overflow-wrap: anywhere;
     }
-    .cli-box code::-webkit-scrollbar { display: none; }
     .cli-copy {
       appearance: none;
       flex-shrink: 0;
@@ -1078,14 +1075,21 @@
     }
 
     /* Responsive Breakpoints */
-    @media (max-width: 1060px) {
+    @media (max-width: 1340px) {
+      .bottom-left { display: grid; grid-template-columns: repeat(3, 1fr); }
+      .chapter-btn:nth-child(4) { border-left: 0; }
+      .chapter-btn:nth-child(n+4) { border-top: 1px solid var(--rule-soft); }
       .chapter-sub { display: none; }
-      .chapter-btn { min-width: 0; padding: 9px 12px; }
+      .chapter-btn { padding: 10px 14px; }
+    }
+    @media (max-width: 1060px) {
+      .chapter-btn { min-width: 0; padding: 9px 10px; }
+      .style-tab { padding: 0 8px; font-size: 9.5px; }
       .cam-ticks { display: none; }
       .console { min-width: 260px; }
     }
 
-    @media (max-width: 767px) {
+    @media (max-width: 900px) {
       .placard { top: 16px; left: 14px; }
       #sceneTitle { font-size: 26px; }
       .placard-meta { display: none; }
@@ -1101,11 +1105,9 @@
         right: 12px;
         bottom: 94px;
         z-index: 22;
-        overflow-x: auto;
-        scrollbar-width: none;
       }
-      .bottom-left::-webkit-scrollbar { display: none; }
-      .chapter-btn { flex: 1 0 auto; padding: 7px 10px; }
+      .chapter-btn { padding: 8px 6px; align-items: center; }
+      .chapter-top { gap: 4px; }
       .chapter-name { font-size: 11.5px; }
 
       .bottom-right {
@@ -1119,7 +1121,10 @@
       #styleTabs::-webkit-scrollbar { display: none; }
       .style-tab { flex: 1 0 auto; padding: 0 11px; font-size: 9.5px; height: 34px; }
       .cam-row { height: 34px; }
-      #objectBar { overflow-x: auto; scrollbar-width: none; }
+      .cmp-trigger { min-width: 0; font-size: 9.5px; padding: 0 7px; gap: 4px; }
+      .cmp-left-wrap { gap: 4px; }
+      .cmp-left-wrap span:last-child { overflow: hidden; text-overflow: ellipsis; }
+      #objectBar { position: absolute; bottom: 154px; width: 100%; overflow-x: auto; scrollbar-width: none; }
       #objectBar::-webkit-scrollbar { display: none; }
 
       .side-panel,
@@ -1130,6 +1135,14 @@
         width: auto;
         max-height: calc(100vh - 200px);
       }
+    }
+    @media (max-width: 550px) {
+      #sceneTitle { margin-top: 24px; }
+      .compare-tag { font-size: 8.5px; letter-spacing: 0.04em; }
+    }
+    @media (max-width: 359px) {
+      .chapter-num, .placard-eyebrow { display: none; }
+      #sceneTitle { margin-top: 40px; }
     }
   </style>
   <script type="importmap">
@@ -1265,9 +1278,9 @@
   <!-- On-Demand About Exhibition Drawer -->
   <aside id="aboutPanel" class="side-panel" aria-label="About Scenon" aria-hidden="true">
     <div class="panel-section">
-      <span class="sec-label">Scenon 8.7 · Pipeline</span>
+      <span class="sec-label">Scenon 9.0 · Pipeline</span>
       <h2 class="about-heading">Video to Editable Worlds</h2>
-      <p class="about-lead">Real captures reconstructed into decoupled, physics-verified 3D worlds ready to restyle, walk, and edit in Godot 4.7+ or Blender.</p>
+      <p class="about-lead">Explore six worlds built from real captures. Try three looks in Meadow Courtyard or compare two natural-language edits in Bistro Edit.</p>
     </div>
 
     <div class="panel-section">
@@ -1283,7 +1296,7 @@
         </div>
         <div class="pipe-step">
           <span class="pipe-num">03</span>
-          <div><span class="pipe-title">Deliver &amp; Restyle</span><span class="pipe-desc">Deterministic replay across styles into standalone Godot projects and offline reviews.</span></div>
+          <div><span class="pipe-title">Edit &amp; Restyle</span><span class="pipe-desc">Apply a Theme Pack or describe a change with scenon edit. Review the results in a standalone Godot project.</span></div>
         </div>
       </div>
     </div>
@@ -1303,7 +1316,7 @@
     <div class="panel-section">
       <span class="sec-label">Try Locally</span>
       <div class="cli-box">
-        <code id="cliSample">scenon create ./walk.mp4 ./studio --style genshin</code>
+        <code id="cliSample">scenon create walk.mp4 garden --intent "Keep the path clear" --style-spec ghibli_meadow</code>
         <button id="btnCopyCli" class="cli-copy" type="button">Copy</button>
       </div>
     </div>
@@ -1312,7 +1325,7 @@
   <!-- Quiet Toast -->
   <div id="toast" role="status" aria-live="polite"></div>
 
-  <!-- Bottom-Left Exhibition World Index (01–04) -->
+  <!-- Bottom-Left Exhibition World Index (01–06) -->
   <nav id="chapterStrip" class="bottom-left" aria-label="Worlds"></nav>
 
   <!-- Bottom-Right Architectural Control Console -->
@@ -1561,6 +1574,7 @@
     // ---------------------------------------------------------
     let renderer, threeScene, camera, controls, composer, bloomPass, gradePass;
     let pmrem, hemiLight, sunLight, dynamicLightsGroup;
+    let horizonGround = null;
     let skyMesh = null;
     let skyMat = null;
     let activeEnvRT = null;
@@ -1643,6 +1657,7 @@
           side: THREE.BackSide,
           depthWrite: false,
           uniforms: {
+            uOutdoor: { value: false },
             uTop: { value: new THREE.Color('#8ac1f5') },
             uHorizon: { value: new THREE.Color('#ffeed0') },
             uGroundH: { value: new THREE.Color('#e1e8f0') },
@@ -1657,6 +1672,7 @@
             }
           `,
           fragmentShader: `
+            uniform bool uOutdoor;
             uniform vec3 uTop;
             uniform vec3 uHorizon;
             uniform vec3 uGroundH;
@@ -1668,6 +1684,14 @@
               vec3 col = y >= 0.0
                 ? mix(uHorizon, uTop, pow(y, 0.56))
                 : mix(uGroundH, uGround, pow(-y, 0.45));
+              if (uOutdoor) {
+                // Distant ridges fade into the delivery's horizon colors.
+                float angle = atan(vDir.z, vDir.x);
+                float ridge = 0.055 + 0.028 * sin(9.0 * angle) + 0.014 * sin(23.0 * angle);
+                float hills = 0.02 + 0.016 * sin(6.0 * angle + 1.5);
+                col = mix(mix(uGroundH, uTop, 0.25), col, smoothstep(ridge, ridge + 0.01, y));
+                col = mix(mix(uGroundH, uGround, 0.35), col, smoothstep(hills, hills + 0.008, y));
+              }
               gl_FragColor = vec4(col * uIntensity, 1.0);
             }
           `,
@@ -1752,6 +1776,32 @@
       }
     }
 
+    function updateHorizon(horizon, groundColor) {
+      skyMat.uniforms.uOutdoor.value = !!horizon;
+      if (horizonGround) {
+        threeScene.remove(horizonGround);
+        horizonGround.geometry.dispose();
+        horizonGround = null;
+      }
+      threeScene.fog = null;
+      if (!horizon) return;
+
+      // Continue the floor's world-space UVs beyond the GLB without extending the walk route.
+      const floor = state.activeRoom.root.getObjectByName(horizon.source_part);
+      if (!floor?.isMesh) return;
+      const radius = horizon.safe_radius;
+      const [x, z] = horizon.center_xz;
+      const [w, h] = horizon.tile_m;
+      const plane = new THREE.PlaneGeometry(radius * 8, radius * 8);
+      plane.rotateX(-Math.PI / 2);
+      plane.translate(x, horizon.floor_y - 0.005, z);
+      const { position, uv } = plane.attributes;
+      for (let i = 0; i < position.count; i++) uv.setXY(i, position.getX(i) / w, position.getZ(i) / h);
+      horizonGround = new THREE.Mesh(plane, floor.material);
+      threeScene.add(horizonGround);
+      threeScene.fog = new THREE.Fog(groundColor, radius * 0.65, radius * 3);
+    }
+
     function godotSunToDirection(eulerDeg) {
       const rx = THREE.MathUtils.degToRad(eulerDeg[0] || -32);
       const ry = THREE.MathUtils.degToRad(eulerDeg[1] || 0);
@@ -1760,7 +1810,7 @@
     }
 
     function applyLightingForMood(moodKey) {
-      if (!state.webglReady || !state.variant || !state.scene) return;
+      if (!state.webglReady || !state.activeRoom || !state.variant || !state.scene) return;
       state.mood = moodKey;
       const lighting = state.variant.lighting || {};
       const defaults = lighting.env_defaults || {};
@@ -1822,6 +1872,7 @@
       const envScale = moodKey === 'night'
         ? 0.34
         : (isPool ? 0.65 : isHearthFacet ? 0.46 : (styleKey === 'endfield' ? 0.88 : isKitchen ? 0.60 : 0.62));
+      updateHorizon(lighting.outdoor_horizon, hexColor(gndHor).lerp(hexColor(gndBot), 0.35).multiplyScalar(bgEnergy));
       updateSkyAndIBL(skyTop, skyHor, gndHor, gndBot, envScale, moodKey === 'night' ? Math.max(0.24, bgEnergy) : bgEnergy);
 
       // Hemisphere bounce
@@ -2042,7 +2093,7 @@
         meshes.push(obj);
       });
 
-      return { root, meshes, groups, editableSet, lockedSet };
+      return { root, meshes, groups, editableSet, lockedSet, glb: variant.glb };
     }
 
     function getAlbedoMaterial(origMat) {
@@ -2586,7 +2637,9 @@
       }
 
       // Instant zero-download swap for shared GLBs (Citrus Toon↔Ink, Hearth Genshin↔Night, Kitchen Toon↔Ink)
-      if (prevSceneSlug === sceneMeta.slug && prevGlb === variant.glb && state.activeRoom) {
+      if (state.activeRoom?.glb === variant.glb) {
+        poster.classList.add('hidden');
+        if (needResetCam) applyCameraImmediate(0);
         applyLightingForMood(variant.default_mood || 'day');
         refreshAllMaterials();
         rebuildWalkPath();
@@ -2604,7 +2657,7 @@
 
         applyLightingForMood(variant.default_mood || 'day');
         rebuildWalkPath();
-        if (needResetCam) applyCameraImmediate(0);
+        if (needResetCam) applyCameraImmediate(state.viewIndex);
         else updateViewHUD();
         refreshAllMaterials();
 
@@ -2631,18 +2684,10 @@
       const defVar = sceneMeta.variants.find((v) => v.slug === targetSlug) || sceneMeta.variants[0];
       const nextMode = forceMode || state.displayMode;
 
-      if (nextMode === 'compare' && (sceneMeta.compare_layers?.length || 0) >= 2) {
-        state.scene = sceneMeta;
-        state.variant = defVar;
-        state.viewIndex = 0;
-        document.documentElement.style.setProperty('--accent', defVar.accent);
-        document.querySelectorAll('.chapter-btn').forEach((b) => b.classList.toggle('active', b.dataset.scene === sceneMeta.slug));
-        setDisplayMode('compare');
-        if (state.webglReady) loadRoomGLB(defVar.glb).catch(() => {});
-        return;
-      }
-      if (state.displayMode === 'compare') setDisplayMode('3d');
-      await loadVariant(sceneMeta, defVar, { keepCamera: false });
+      // Prepare the same room behind the curtain so Live 3D always opens the selected world.
+      const loading = loadVariant(sceneMeta, defVar, { keepCamera: false });
+      setDisplayMode(nextMode);
+      await loading;
       updateViewHUD();
       syncHash();
     }
@@ -3006,6 +3051,8 @@
         btn.type = 'button';
         btn.className = 'chapter-btn';
         btn.dataset.scene = s.slug;
+        btn.title = s.subtitle;
+        btn.setAttribute('aria-label', s.index + ' · ' + s.title);
         btn.style.setProperty('--ch-accent', s.accent);
         btn.innerHTML =
           `<div class="chapter-top"><span class="chapter-num">${s.index}</span><span class="chapter-name">${s.short_label}</span></div>` +

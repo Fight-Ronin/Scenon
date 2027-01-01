@@ -1,27 +1,32 @@
 """End-to-end 8.0.2 orchestrator: video + natural-language intent -> standalone Godot delivery."""
+from contextlib import ExitStack, nullcontext
 import math
 import os
 import re
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 import time
 
 import numpy as np
 
-from ..core.glb import digest
+from ..core.glb import digest, geometry_digest
 from ..core.json_io import read, write
 from ..core.paths import local_path
 from ..core.scene import Scene
 from ..core.styles import STYLES, get_profile, strict_style, textured_style
 from ..creation.observe import Capture
+from ..creation.restyle import active_theme_pack
 from ..delivery.build import deliver
 from .assets import HeroAssetProvider, explicit_cloud_uids, procedural_plan, resolve_asset_plan, select_focal_uids
 from .author import validate_strict_geometry
 from .bind import (VALID_RELATIONS, VALID_ROLES, _is_finite_num, bind_intent, binding_fingerprint,
                    effective_style, infer_style_hint, sanitize_uid, validate_contacts)
-from .compile import author_and_compile, build_delivery_settings, compile_spec
+from .compile import attach_alive, author_and_compile, build_delivery_settings, compile_spec
+from .edit_io import (backup_refinement, checkpoint_inputs, checkpoint_update, publication, resume_recipe,
+                      save_manifest, scene_root)
 from .frame import (_camera_view_dict, calibration_sha256, evaluation_partition, legacy_calibration_sha256,
                     observe_capture, raster_sha256, require_usable_depth, verified_views)
+from .looks import resolve_theme, theme_lighting
 from .refine import checkpoint_root, engineering_acceptance, r0_fingerprint, refine_scene
 
 
@@ -238,7 +243,7 @@ def _check_legacy_provenance(path, source, observation, binding):
         raise ValueError("Missing or changed legacy capture calibration")
     _validate_frame_mapping(source, active)
     # Compare the recorded Stage 1 data, allowing new fields and relocated paths.
-    for field in source.keys() - {"capture_dir", "key_views", "views_dir"}:
+    for field in source.keys() - {"capture_dir", "key_views", "views_dir", "checkpoint_version"}:
         if source[field] != observation[field]:
             raise ValueError(f"Changed legacy observation field {field}")
     fields = ("frame", "eye", "at", "up", "fov", "width", "height")
@@ -287,6 +292,7 @@ def _check_provenance(path, observation, binding):
 
 
 def create_world(source, destination, intent: str, *, style: str = "auto", godot: str | None = None,
+                 style_spec: str | Path | None = None, alive: bool = False,
                  model: str | None = None, render: bool = False, max_frames: int = 36,
                  max_edge: int = 768, work_dir=None, resume: bool = False,
                  skip_deliver: bool = False, refine_rounds: int = 2, polish: bool = False,
@@ -296,6 +302,9 @@ def create_world(source, destination, intent: str, *, style: str = "auto", godot
     """Autonomously observe, bind intent, author style-native geometry, refine and deliver a Godot world."""
     if not str(intent or "").strip():
         raise ValueError("Provide a non-empty --intent describing the target world")
+    dest = Path(destination).absolute()
+    private_work = local_path(work_dir if work_dir else dest.parent / f".{dest.name}.scenon_work")
+    style, theme = resolve_theme(style, style_spec, infer="auto", work_dir=private_work)
     if style != "auto" and style not in STYLES:
         raise ValueError(f"Unknown style {style!r}; choose auto or one of {sorted(STYLES)}")
     if isinstance(refine_rounds, bool) or not isinstance(refine_rounds, int) or refine_rounds < 0:
@@ -304,11 +313,13 @@ def create_world(source, destination, intent: str, *, style: str = "auto", godot
         raise ValueError("cloud_focal must be a non-negative integer")
     cloud_uids = explicit_cloud_uids(cloud_uids)
     style = effective_style(style, intent)
-    dest = Path(destination).absolute()
-    private_work = Path(work_dir).absolute() if work_dir else dest.parent / f".{dest.name}.scenon_work"
-    private_work = local_path(private_work)
     target = dest.resolve()
     bind_path = private_work / "stage2_binding.json"
+    sealed = checkpoint_inputs(private_work, resume=True) if resume else None
+    had_checkpoint = sealed is not None
+    sealed_recipe = resume_recipe(private_work, sealed.manifest) if sealed else None
+    resume_rounds = resume and (not sealed or sealed_recipe is not None)
+    reuse_plan = resume and (sealed is None or sealed.plan is not None)
     binding = None
     if reuse_binding is not None:
         reuse_path = Path(reuse_binding)
@@ -341,7 +352,12 @@ def create_world(source, destination, intent: str, *, style: str = "auto", godot
         "usage": usage,
     }
 
+    if theme:
+        report.update(style_spec_id=theme.id, style_spec_sha256=theme.spec_sha256)
     stage = "ingest"
+    reuse_accepted = False
+    cleanup = ExitStack()
+    rollback = None
     try:
         # Stage 0: Calibrated video/photo ingestion (stays inside private work dir).
         capture_dir = _resolve_capture(Path(source), private_work, max_frames=max_frames,
@@ -351,7 +367,9 @@ def create_world(source, destination, intent: str, *, style: str = "auto", godot
         # Stage 1: Deterministic canonical room framing & key-view selection.
         stage = "observe"
         obs_path = private_work / "stage1_observation.json"
-        observation = read(obs_path) if (resume and obs_path.is_file()) else None
+        observation = sealed.observation if sealed else None
+        if sealed is None and resume and obs_path.is_file():
+            observation = read(obs_path)
         if (not observation or observation.get("capture_dir") != str(capture_dir.resolve())
                 or observation.get("usable_depth_frames", 0) <= 0
                 or not observation.get("geometry_sample_frames")
@@ -359,6 +377,7 @@ def create_world(source, destination, intent: str, *, style: str = "auto", godot
             if binding is None:
                 # Drop old anchors before observe_capture can publish a new frame.
                 bind_path.unlink(missing_ok=True)
+                sealed = None
             observation = observe_capture(capture_dir, private_work)
         else:
             require_usable_depth(capture_dir)
@@ -376,7 +395,10 @@ def create_world(source, destination, intent: str, *, style: str = "auto", godot
                     binding["binding_sha256"] = binding_fingerprint(binding, observation)
             write(bind_path, binding)
         else:
-            binding = read(bind_path) if (resume and bind_path.is_file()) else None
+            if sealed:
+                binding = sealed.binding
+            elif resume and bind_path.is_file():
+                binding = read(bind_path)
             if (not binding or binding.get("intent") != intent
                     or (style == "auto" and textured_style(binding.get("style")))
                     or (style != "auto" and binding.get("style") != style)):
@@ -390,65 +412,90 @@ def create_world(source, destination, intent: str, *, style: str = "auto", godot
         report["style"] = chosen_style
         report["style_reason"] = binding.get("style_reason", "")
 
-        # Stage 3: Style-native authoring & single-route compilation.
-        stage = "author"
-        rounds = checkpoint_root(private_work)
-        r0_meta = rounds / "r0/meta.json"
-        r0_spec = rounds / "r0/spec.json"
-        profile = get_profile(chosen_style)
-        asset_plan = procedural_plan(binding) if profile.textured else None
-        # Only reuse the authored recipe here. Resolve and verify all pins
-        # before considering any cached diagnosis, edit or attachment frame.
-        draft = r0_fingerprint(capture_dir, binding, chosen_style, observation=observation)
-        old = read(r0_meta) if resume and r0_meta.is_file() and r0_spec.is_file() else {}
-        if {k: v for k, v in old.items() if k != "asset_plan_sha256"} == draft:
-            spec = read(r0_spec)
-            scene_dir = compile_spec(spec, private_work, binding, chosen_style, asset_plan=asset_plan)
-            if profile.strict_gates:
-                validate_strict_geometry(Scene.load(scene_dir), binding)
-        else:
-            scene_dir, spec = author_and_compile(
-                observation, binding, private_work, model=model, usage=usage, runner=runner, asset_plan=asset_plan,
-                max_repairs=2 if profile.strict_gates else 1,
-            )
-        if profile.textured:
-            stage = "assets"
-            if hero_provider is not None and cloud_focal > 0:
-                cloud_uids.update(select_focal_uids(binding, Scene.load(scene_dir), observation, cloud_focal,
-                                                    hero_library=hero_library))
-            asset_plan = resolve_asset_plan(
-                spec, scene_dir, observation, binding, private_work, hero_library=hero_library,
-                hero_provider=hero_provider, cloud_uids=cloud_uids, hero_cache=hero_cache, resume=resume,
-            )
-            fingerprint = r0_fingerprint(capture_dir, binding, chosen_style, observation, asset_plan=asset_plan)
-            resume = resume and old == fingerprint
-            report["asset_plan_sha256"] = asset_plan.digest
-            report["asset_plan"] = str(private_work/"asset_plan.json")
-            scene_dir = compile_spec(spec, private_work, binding, chosen_style, asset_plan=asset_plan)
-        report["scene_dir"] = str(scene_dir)
-
-        # Stage 3.5 (8.0.3): Hard-gate-driven critique & finite refinement loop.
-        refine_summary = None
-        if refine_rounds > 0 or profile.strict_gates:
-            stage = "refine"
-            spec, scene_dir, refine_summary = refine_scene(
-                spec,
-                scene_dir,
-                observation,
-                binding,
-                chosen_style,
-                private_work,
-                capture_dir=capture_dir,
-                max_rounds=refine_rounds,
-                asset_plan=asset_plan,
-                polish=polish,
-                resume=resume,
-                model=model,
-                usage=usage,
-                runner=runner,
-            )
+        scratch = Path(cleanup.enter_context(TemporaryDirectory(dir=private_work, prefix="draft-")))
+        with active_theme_pack(theme):
+            # Stage 3: Style-native authoring & single-route compilation.
+            stage = "author"
+            rounds = checkpoint_root(private_work)
+            r0_meta = rounds / "r0/meta.json"
+            r0_spec = rounds / "r0/spec.json"
+            profile = get_profile(chosen_style)
+            asset_plan = procedural_plan(binding) if profile.textured else None
+            # Only reuse the authored recipe here. Resolve and verify all pins
+            # before considering any cached diagnosis, edit or attachment frame.
+            draft = r0_fingerprint(capture_dir, binding, chosen_style, observation=observation)
+            old = read(r0_meta) if resume_rounds and r0_meta.is_file() and r0_spec.is_file() else {}
+            cached = {k: v for k, v in old.items() if k != "asset_plan_sha256"} == draft
+            same_checkpoint = sealed is not None and binding == sealed.binding and observation == sealed.observation
+            reuse_accepted = same_checkpoint and not profile.strict_gates and refine_rounds == 0
+            refining = refine_rounds > 0 or profile.strict_gates
+            draft_work = scratch if cached and sealed and refining else private_work
+            recipe = None
+            if reuse_accepted:
+                # The accepted build may be several rounds ahead of the draft.
+                recipe = sealed_recipe
+                spec, scene_dir = sealed.spec, scene_root(private_work, chosen_style)
+            elif cached:
+                recipe = spec = sealed_recipe if sealed else read(r0_spec)
+                if spec is None:
+                    raise ValueError("Missing verified round-zero recipe")
+                scene_dir = compile_spec(spec, draft_work, binding, chosen_style, asset_plan=asset_plan)
+                if profile.strict_gates:
+                    validate_strict_geometry(Scene.load(scene_dir), binding, observation)
+                elif refine_rounds == 0:
+                    write(private_work / "stage3_spec.json", spec)
+            else:
+                if same_checkpoint and profile.textured:
+                    rollback = cleanup.enter_context(backup_refinement(private_work, scratch))
+                scene_dir, spec = author_and_compile(
+                    observation, binding, private_work, model=model, usage=usage, runner=runner, asset_plan=asset_plan,
+                    max_repairs=2 if profile.strict_gates else 1,
+                )
+            if profile.textured:
+                stage = "assets"
+                if hero_provider is not None and cloud_focal > 0:
+                    cloud_uids.update(select_focal_uids(binding, Scene.load(scene_dir), observation, cloud_focal,
+                                                        hero_library=hero_library))
+                asset_plan = resolve_asset_plan(
+                    spec, scene_dir, observation, binding, private_work, hero_library=hero_library,
+                    hero_provider=hero_provider, cloud_uids=cloud_uids, hero_cache=hero_cache,
+                    resume=reuse_plan, theme=theme, persist=not resume,
+                )
+                fingerprint = r0_fingerprint(capture_dir, binding, chosen_style, observation, asset_plan=asset_plan)
+                resume_rounds = resume_rounds and old == fingerprint
+                if same_checkpoint and cached and asset_plan.digest != sealed.manifest["asset_plan_sha256"]:
+                    rollback = cleanup.enter_context(backup_refinement(private_work, scratch))
+                reuse_accepted = (same_checkpoint and resume_rounds and refine_rounds == 0
+                                  and asset_plan.digest == sealed.manifest["asset_plan_sha256"])
+                report["asset_plan_sha256"] = asset_plan.digest
+                report["asset_plan"] = str(private_work/"asset_plan.json")
+                scene_dir = compile_spec(spec, draft_work, binding, chosen_style, asset_plan=asset_plan)
             report["scene_dir"] = str(scene_dir)
-            report["refinement"] = refine_summary
+
+            # Stage 3.5 (8.0.3): Hard-gate-driven critique & finite refinement loop.
+            refine_summary = None
+            if refining:
+                stage = "refine"
+                recipe = spec
+                spec, scene_dir, refine_summary = refine_scene(
+                    spec,
+                    scene_dir,
+                    observation,
+                    binding,
+                    chosen_style,
+                    private_work,
+                    capture_dir=capture_dir,
+                    max_rounds=refine_rounds,
+                    asset_plan=asset_plan,
+                    polish=polish,
+                    resume=resume_rounds,
+                    accepted_checkpoint=sealed if reuse_accepted else None,
+                    model=model,
+                    usage=usage,
+                    runner=runner,
+                )
+                report["scene_dir"] = str(scene_dir)
+                report["refinement"] = refine_summary
 
         stage = "acceptance"
         acceptance = engineering_acceptance(refine_summary)
@@ -458,12 +505,17 @@ def create_world(source, destination, intent: str, *, style: str = "auto", godot
             raise RuntimeError(acceptance["reason"])
         if profile.strict_gates:
             try:
-                validate_strict_geometry(Scene.load(scene_dir), binding)
+                validate_strict_geometry(Scene.load(scene_dir), binding, observation)
             except ValueError as exc:
                 acceptance.update(engineering_passed=False, reason=str(exc))
                 report["engineering_passed"] = False
                 raise
 
+        accepted = geometry_digest(scene_dir)
+        if reuse_accepted and accepted != sealed.manifest["geometry_sha256"]:
+            raise ValueError("Checkpoint geometry digest mismatch")
+        if refine_summary and refine_summary["final_diagnosis"]["geometry_sha256"] != accepted:
+            raise ValueError("Accepted geometry digest differs from the final refinement")
         settings_path = None
         if not (failed_preview and skip_deliver):
             stage = "prepare_delivery"
@@ -477,24 +529,49 @@ def create_world(source, destination, intent: str, *, style: str = "auto", godot
                 # A missing probe or unreachable route can prevent even a private draft.
                 report["delivery_error"] = str(exc)
             else:
+                if theme:
+                    write(settings_path, {**read(settings_path), **theme_lighting(theme)})
+                if alive:
+                    attach_alive(settings_path, Scene.load(scene_dir), scene_dir, style=chosen_style, theme=theme)
                 report["delivery_settings"] = str(settings_path)
 
-        # Stage 4: Unified 8.0.1 delivery & clean-archive Godot verification.
-        if not skip_deliver and settings_path is not None:
-            stage = "deliver"
-            if not godot:
-                raise ValueError("Godot executable is required for delivery (pass --godot or set GODOT)")
-            # Diagnostic previews must never populate the requested destination.
-            output = Path(mkdtemp(dir=private_work, prefix="preview-")) / "draft" if failed_preview else dest
+        # Stage 4: keep successful delivery private until checkpoint finalization succeeds.
+        publish = not skip_deliver and not failed_preview
+        with publication(dest) if publish else nullcontext((None, None, None)) as (_, _, output):
+            if not skip_deliver and settings_path is not None:
+                stage = "deliver"
+                if not godot:
+                    raise ValueError("Godot executable is required for delivery (pass --godot or set GODOT)")
+                if failed_preview:
+                    output = Path(mkdtemp(dir=private_work, prefix="preview-")) / "draft"
+                    report["preview_destination"] = str(output)
+                report["delivery"] = deliver(scene_dir, output, chosen_style, godot,
+                                             settings=settings_path, render=render)
+                if failed_preview:
+                    report["preview_dir"] = str(output)
+                report["review_html"] = str((output if failed_preview else dest) / "Review.html")
+            report.update(status="preview_failed" if failed_preview else "ok", refinement=refine_summary,
+                          elapsed_s=round(time.monotonic() - started, 2))
             if failed_preview:
-                report["preview_destination"] = str(output)
-            report["delivery"] = deliver(scene_dir, output, chosen_style, godot,
-                                         settings=settings_path, render=render)
-            if failed_preview:
-                report["preview_dir"] = str(output)
-            report["review_html"] = str(output / "Review.html")
+                if not had_checkpoint:
+                    write(report_path, report)
+            else:
+                stage = "checkpoint"
+                views = verified_views(observation, Capture(capture_dir, load_sparse=False), private_work, digests=True)
+                with checkpoint_update(private_work, pending_plan=asset_plan if resume else None,
+                                       theme=theme) as staged_report:
+                    save_manifest(private_work, observation, binding, spec, theme, alive, report,
+                                  asset_plan_used=asset_plan is not None, accepted_geometry=accepted,
+                                  view_digests=views, r0_spec_used=recipe is not None, expected_recipe=recipe)
+                    write(staged_report, report)
+                if rollback is not None:
+                    rollback.pop_all()
     except Exception as exc:
+        if (rollback is not None or (stage == "checkpoint" and (had_checkpoint or report_path.exists()))
+                or (reuse_accepted and stage in ("prepare_delivery", "deliver"))):
+            raise  # Preserve the matching success report on rollback.
         try:
+            report.pop("manifest_version", None)
             error = str(exc) if stage == "acceptance" else f"{type(exc).__name__}: {exc}"
             report.update(status="failed", failed_stage=stage, error=error,
                           elapsed_s=round(time.monotonic() - started, 2))
@@ -502,8 +579,7 @@ def create_world(source, destination, intent: str, *, style: str = "auto", godot
         except Exception:
             pass  # A reporting error must not mask the stage failure.
         raise
+    finally:
+        cleanup.close()
 
-    report.update(status="preview_failed" if failed_preview else "ok", refinement=refine_summary,
-                  elapsed_s=round(time.monotonic() - started, 2))
-    write(report_path, report)
     return report

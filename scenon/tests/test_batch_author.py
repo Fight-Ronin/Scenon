@@ -12,6 +12,7 @@ import trimesh
 from scenon.core.collision import intersects
 from scenon.core.glb import array, embedded_image, load_glb
 from scenon.core.placement import _surface
+from scenon.core.style_spec import load_style_spec
 from scenon.create import author, batch_author
 from scenon.create.batch_author import (
     author_anime_parallel,
@@ -20,12 +21,13 @@ from scenon.create.batch_author import (
     merge_batch_specs,
     merge_repaired_spec,
     partition_object_batches,
+    partition_repair_components,
     sanitize_material_id,
     sanitize_spec_materials,
     seat_shallow_floor_dips,
 )
 from scenon.creation.restyle import translate_spec
-from scenon.style.packs import PACKS
+from scenon.style.packs import PACKS, active_style_spec, get_pack
 
 
 def _observation():
@@ -49,6 +51,11 @@ def _uids(spec):
 
 def _payload(prompt, marker):
     return json.JSONDecoder().raw_decode(prompt.split(marker, 1)[1].lstrip())[0]
+
+
+def _assigned_uids(prompt):
+    marker = "Assigned anchors:" if "Assigned anchors:" in prompt else "anchor_xyz / base_y):"
+    return [o["uid"] for o in _payload(prompt, marker)]
 
 
 @pytest.mark.parametrize("style,family,uid,material_id", [
@@ -139,6 +146,9 @@ def test_saved_material_matches_bake_for_both_uids(tmp_path, monkeypatch, style,
         expected["_compile_family"] = {"style": style, "family": authored["family"].lower()}
     if key is not None:
         expected["material_id"] = key
+    if key != authored.get("material_id") or (key is None and family != authored["family"].lower()):
+        expected["_translated_material"] = dict(style=style, family=family, material_id=key,
+                                                source_family=authored["family"].lower())
     assert saved_part == expected
     assert sanitize_spec_materials(saved, style) == saved
     for role in (author.sanitize_uid(uid), uid):
@@ -150,11 +160,20 @@ def test_saved_material_matches_bake_for_both_uids(tmp_path, monkeypatch, style,
         part = dict(op="box", size=[.2] * 3, **fields)
         return dict(groups=[dict(uid=uid, pattern=0, parts=[part])], lighting=author._sanitize_anime_lighting({}, style))
 
+    if "_translated_material" in expected:
+        translated = dict(translated, _translated_material=dict(
+            style=target, family=translated["family"], material_id=translated.get("material_id"),
+            source_family=authored["family"].lower()))
+    if target == "genshin":
+        translated["_translated_color"] = dict(style=target, color=translated.get("color"),
+                                               source_color=saved_part.get("color"))
     assert translate_spec(saved, style, target, binding) == expected_spec(**translated)
     if key == "technical_polymer":
         # Without fabric evidence, TO_GENSHIN keeps scalar leather.
         unbound = translate_spec(saved, style, target, _binding(0))
         assert unbound == expected_spec(family="leather", color="#cdfabc",
+                                        _translated_color=dict(style="genshin", color="#cdfabc", source_color=None),
+                                        _explicit_scalar={"style": "genshin", "family": "leather"},
                                         _compile_family={"style": "endfield", "family": "fabric"})
 
 
@@ -253,7 +272,8 @@ def test_authored_wood_ignores_stale_compile_family(tmp_path, hint):
     assert _compile_endfield_parts(stale, tmp_path / "stale", binding, uid, expected, bounds) == original
     assert sanitize_spec_materials(stale, "endfield") == cleaned
     assert cleaned["groups"][0]["parts"][2] == dict(
-        parts[2], family="metal", material_id="ribbed_deck", _compile_family={"style": "endfield", "family": "wood"})
+        parts[2], family="metal", material_id="ribbed_deck", _compile_family={"style": "endfield", "family": "wood"},
+        _translated_material=dict(style="endfield", family="metal", material_id="ribbed_deck", source_family="wood"))
 
 
 def test_compile_family_rejected_when_both_uids_accept_material():
@@ -461,11 +481,16 @@ def test_author_saves_materials_accepted_by_restyle(tmp_path, monkeypatch, style
     deck = (dict(family="metal", material_id="ribbed_deck") if style == "genshin"
             else dict(family="wood", material_id="anodized_slate"))
     lighting = author._sanitize_anime_lighting({}, style)
-    assert translated == dict(lighting=lighting, groups=[dict(uid="Prop0", pattern=0, parts=[
+    expected = dict(lighting=lighting, groups=[dict(uid="Prop0", pattern=0, parts=[
         dict(op="box", at=[0, .1, 0], size=[.2] * 3, family="foliage", material_id="synthetic_moss"),
         dict(op="box", at=[0, .3, 0], size=[.2] * 3, family="matte", material_id="modular_panel"),
         dict(op="box", at=[0, .5, 0], size=[.2] * 3, **deck),
     ])])
+    for source, target in zip(parts, expected["groups"][0]["parts"], strict=True):
+        if "material_id" not in source:
+            target["_translated_material"] = dict(style="endfield", family=target["family"],
+                                                  material_id=target["material_id"], source_family=source["family"])
+    assert translated == expected
 
 
 @pytest.mark.parametrize("line,expected", [
@@ -723,6 +748,199 @@ def test_unattributed_failure_requests_whole_spec(tmp_path, first):
     assert "complete corrected JSON object" in runner.call_args.args[0]
 
 
+def _garden_errors():
+    return [
+        "TableVase -> DriedArrangement support gap=0.12 m, stable=False. "
+        "Center base under child on actual top and clear upper overhangs.",
+        "Locked collision GardenShed / IvyHedge (solid), XYZ overlap bounds [0.1, 1, 2] m. "
+        "Separate the objects before locking.",
+        "BlackPlanter / PlanterTree overlap 5 L, XYZ bounds [0.1, 1, 2] m. Pull flush and seal corners.",
+        "Invalid part in TableVase: bad size",
+    ]
+
+
+def test_partition_repair_components_scopes_interleaved_garden_errors():
+    names = ["TableVase", "DriedArrangement", "BlackPlanter", "PlanterTree", "GardenShed", "IvyHedge"]
+    spec = dict(groups=list(map(_group, names)))
+    vase, shed, planter, part = _garden_errors()
+    error = "\n\n".join([vase, shed, planter, part, vase])
+    assert partition_repair_components(error, spec, {}, names) == [
+        (["BlackPlanter", "PlanterTree"], planter),
+        (["DriedArrangement", "TableVase"], "\n".join([vase, part, vase])),
+        (["GardenShed", "IvyHedge"], shed),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["support", "attach", "contact"])
+def test_repair_components_join_separate_errors_by_relation(kind):
+    binding = dict(objects=[dict(uid="A"), dict(uid="B")], relations=[dict(kind=kind, parent="B", child="A")])
+    error = "Group B has no parts\nInvalid part in A"
+    assert partition_repair_components(error, {}, binding, {"B", "A"}) == [(["A", "B"], error)]
+
+
+def test_repair_components_resolve_aliases_transitively_and_only_join_failing_ids():
+    spec = dict(groups=list(map(_group, ["A", "Red Pot", "C", "D", "E", "Outside"])))
+    binding = dict(relations=[dict(kind="attach", parent="Red Pot", child="C"),
+                              dict(kind="near", parent="C", child="D"),
+                              dict(kind="support", parent="D", child="Outside")])
+    shared = "Missing required fixed bound object ID(s): ['A', 'Red Pot', 'Outside']. Emit each using its exact uid."
+    error = f"Group C has no parts\nGroup D has no parts\n{shared}"
+    assert partition_repair_components(error, spec, binding, ["E", "D", "C", "Red_Pot", "A"]) == [
+        (["A", "C", "Red_Pot"], f"Group C has no parts\n{shared}"), (["D"], "Group D has no parts"), (["E"], ""),
+    ]
+
+
+@pytest.mark.parametrize("global_line", ["Scene validation failed", "Invalid part in C"])
+def test_repair_components_keep_unattributed_errors_in_one_request(global_line):
+    spec = dict(groups=list(map(_group, ["A", "B", "C"])))
+    error = f"Group A has no parts\n{global_line}\nInvalid part in B"
+    assert partition_repair_components(error, spec, {}, ["B", "A"]) == [(["A", "B"], error)]
+    assert partition_repair_components(error, spec, {}, []) == []
+
+
+def test_parallel_garden_repair_scopes_prompts_patches_theme_and_usage(tmp_path, monkeypatch):
+    theme = load_style_spec("ghibli_meadow")
+    names = ["TableVase", "DriedArrangement", "BlackPlanter", "PlanterTree", "GardenShed", "IvyHedge"]
+    binding = _binding(len(names), theme.base_style)
+    for obj, uid in zip(binding["objects"], names):
+        obj["uid"] = uid
+    vase, shed, planter, part = _garden_errors()
+    errors = [planter, f"{vase}\n{part}", shed]
+    components = [["BlackPlanter", "PlanterTree"], ["DriedArrangement", "TableVase"], ["GardenShed", "IvyHedge"]]
+    frame = tmp_path / "frame.jpg"
+    monkeypatch.setattr(batch_author, "author_images", lambda *_: [frame])
+    validation = Mock(side_effect=[ValueError("\n".join(_garden_errors())), None])
+    monkeypatch.setattr(author, "validate_strict_geometry", validation)
+    merge = Mock(wraps=merge_repaired_spec)
+    monkeypatch.setattr(batch_author, "merge_repaired_spec", merge)
+    usage = [{"prior": True}]
+    barrier = Barrier(3, timeout=5)
+    released = [Event() for _ in components]
+    released[-1].set()
+
+    def run(prompt, images, model, log):
+        assert get_pack(theme.base_style).spec is theme
+        assert images == [frame] and model == "test-model"
+        if "Repair ONLY" not in prompt:
+            assigned = _assigned_uids(prompt)
+            log.append(dict(batch=assigned[0]))
+            return json.dumps(dict(groups=list(map(_group, assigned)), lighting=dict(ambient=.21)))
+        uids = _payload(prompt, "Repair ONLY these exact group uids:")
+        index = components.index(uids)
+        assert prompt.split("Exact error:\n")[1].split("\nCanonical frame")[0] == errors[index]
+        assert sorted(o["uid"] for o in _payload(prompt, "Binding anchors:")) == uids
+        assert sorted(o["uid"] for o in _payload(prompt, "Current groups to repair:")) == uids
+        assert {o["uid"] for o in _payload(prompt, "do not emit):")} == set(names) - set(uids)
+        barrier.wait()
+        assert released[index].wait(timeout=5)
+        assert log == [] and not any("repair" in record for record in usage)
+        log.append(dict(repair=index))
+        if index:
+            released[index - 1].set()
+        groups = [_group(uid, yaw=10 + index) for uid in uids]
+        for group in groups:
+            group["parts"][0]["material_id"] = "invalid"
+        return json.dumps(dict(groups=groups, lighting=dict(ambient=.12)))
+
+    with active_style_spec(theme):
+        _, result = author.author_and_compile(_observation(), binding, tmp_path, model="test-model",
+                                              runner=run, usage=usage, parallel_batches=True)
+    assert [call.kwargs["allowed_uids"] for call in merge.call_args_list] == list(map(frozenset, components))
+    assert usage == [{"prior": True}, {"batch": names[0]}, {"batch": names[2]}, {"batch": names[5]},
+                     {"repair": 0}, {"repair": 1}, {"repair": 2}]
+    assert result["lighting"]["ambient"] == .21
+    assert result["groups"] == [_group(uid, yaw=yaw) for uid, yaw in zip(names, [11, 11, 10, 10, 12, 12])]
+    first, repair = json.loads((tmp_path / "stage3_trace.json").read_text())
+    assert first["mode"] == "parallel" and first["batch_sizes"] == [2, 3, 1]
+    assert repair == dict(attempt=1, mode="surgical_parallel", repair_uids=sorted(names),
+                          repair_components=components, status="ok")
+
+
+def _floating_props():
+    binding = _binding(2)
+    for obj in binding["objects"]:
+        obj["mount"] = "floor"
+    base = dict(groups=[_group("Prop0", at=[0, 1, 0]), _group("Prop1", at=[1, 1, 0])])
+    return binding, base
+
+
+@pytest.mark.parametrize("failure", ["cross_edit", "bad_json", "request"])
+def test_failed_parallel_repair_preserves_usage_and_original_scene(tmp_path, failure):
+    binding, base = _floating_props()
+    usage = []
+    started = Barrier(2, timeout=5)
+
+    def run(prompt, images, model, log):
+        if "complete corrected JSON object" in prompt:
+            assert "Invalid repair patch" in prompt and _payload(prompt, "Previous output:") == base
+            return json.dumps(dict(groups=[_group("Prop0"), _group("Prop1")]))
+        if "Repair ONLY" not in prompt:
+            return json.dumps(base)
+        uid, = _payload(prompt, "Repair ONLY these exact group uids:")
+        started.wait()
+        log.append(dict(uid=uid))
+        if uid == "Prop0":
+            return json.dumps(dict(groups=[_group(uid)]))
+        if failure == "request":
+            raise RuntimeError("repair worker failed")
+        if failure == "bad_json":
+            return "{"
+        return json.dumps(dict(groups=[_group(uid), _group("Prop0", yaw=90)]))
+
+    _, result = author.author_and_compile(_observation(), binding, tmp_path, runner=run, usage=usage,
+                                          parallel_batches=True, max_repairs=2)
+    assert result["groups"] == [_group("Prop0"), _group("Prop1")]
+    assert usage == [{"uid": "Prop0"}, {"uid": "Prop1"}]
+    first, repair, fallback = json.loads((tmp_path / "stage3_trace.json").read_text())
+    assert first["mode"] == "single"
+    assert repair["mode"] == "surgical_parallel" and repair["status"] == "error"
+    if failure == "cross_edit":
+        assert "modified unauthorized group 'Prop0'" in repair["error"]
+    if failure == "request":
+        assert repair["error"] == "repair worker failed"
+    assert fallback == dict(attempt=2, mode="full_fallback", status="ok")
+
+
+@pytest.mark.parametrize("flag,injected,connected", [
+    (None, True, False), (False, True, False), (False, False, False), (True, True, True),
+])
+def test_serial_or_connected_failures_keep_one_surgical_request(tmp_path, monkeypatch, flag, injected, connected):
+    binding, base = _floating_props()
+    if connected:
+        binding["relations"] = [dict(kind="attach", parent="Prop0", child="Prop1")]
+    fixed = dict(groups=[_group("Prop0"), _group("Prop1")])
+    run = Mock(side_effect=[json.dumps(base), json.dumps(fixed)])
+    if not injected:
+        monkeypatch.setattr(author.agent, "request", run)
+    author.author_and_compile(_observation(), binding, tmp_path, runner=run if injected else None,
+                              parallel_batches=flag)
+    assert run.call_count == 2
+    assert _payload(run.call_args.args[0], "Repair ONLY these exact group uids:") == ["Prop0", "Prop1"]
+    assert json.loads((tmp_path / "stage3_trace.json").read_text())[1] == dict(
+        attempt=1, mode="surgical", repair_uids=["Prop0", "Prop1"], status="ok")
+
+
+def test_default_parallel_repair_after_earlier_surgical_attempt(tmp_path, monkeypatch):
+    binding, base = _floating_props()
+    started = Barrier(2, timeout=5)
+
+    def request(prompt, images, *, model, usage, runner):
+        assert runner is usage is None
+        if "Repair ONLY" not in prompt:
+            return json.dumps(dict(groups=[dict(uid="Prop0", parts=[]), base["groups"][1]]))
+        uid, = _payload(prompt, "Repair ONLY these exact group uids:")
+        if "Group Prop0 has no parts" in prompt:
+            return json.dumps(dict(groups=base["groups"][:1]))
+        started.wait()
+        return json.dumps(dict(groups=[_group(uid)]))
+
+    monkeypatch.setattr(author.agent, "request", request)
+    _, spec = author.author_and_compile(_observation(), binding, tmp_path, max_repairs=2)
+    assert spec["groups"] == [_group("Prop0"), _group("Prop1")]
+    trace = json.loads((tmp_path / "stage3_trace.json").read_text())
+    assert [e["mode"] for e in trace] == ["single", "surgical", "surgical_parallel"]
+
+
 def test_cluster_order_transitivity_cycles_and_oversize():
     names = ["Table", "Planter", "Box", "Bouquet", "Tree", "Vase", "Tray", "Lamp"]
     binding = dict(objects=[{"uid": uid} for uid in names], relations=[
@@ -743,13 +961,13 @@ def test_cluster_order_transitivity_cycles_and_oversize():
 
 
 @pytest.mark.parametrize("count,sizes", [
-    (0, [0]), (3, [3]), (5, [3, 2]), (10, [3, 5, 2]), (11, [3, 5, 3]),
-    (16, [3, 5, 5, 3]), (17, [3, 5, 5, 4]), (21, [3, 5, 5, 5, 3]), (30, [3, 5, 5, 5, 12]),
+    (0, [0]), (2, [2]), (3, [2, 1]), (5, [2, 3]), (6, [2, 3, 1]), (10, [2, 3, 3, 2]),
+    (11, [2, 3, 3, 3]), (23, [2] + [3] * 7), (24, [2] + [3] * 6 + [4]), (30, [2] + [3] * 6 + [10]),
 ])
 def test_greedy_packing_and_cap(count, sizes):
     binding = _binding(count)
     batches = partition_object_batches(binding)
-    assert batches == partition_object_batches(binding, first_batch_size=3, batch_size=5, max_batches=5)
+    assert batches == partition_object_batches(binding, first_batch_size=2, batch_size=3, max_batches=8)
     assert list(map(len, batches)) == sizes
     assert [uid for batch in batches for uid in batch] == [o["uid"] for o in binding["objects"]]
 
@@ -846,7 +1064,8 @@ def test_worker_prompt_filters_anchors_relations_and_outdoor_guidance(style):
             assert "natural outdoor ground" in prompt and '"lighting":' in prompt
         return json.dumps(dict(groups=[_group(o["uid"]) for o in assigned]))
 
-    assert len(_parallel(binding, run, batches=partition_object_batches(binding, first_batch_size=5))["groups"]) == 10
+    batches = partition_object_batches(binding, first_batch_size=5, batch_size=5)
+    assert len(_parallel(binding, run, batches=batches)["groups"]) == 10
     assert binding == initial
 
 
@@ -855,7 +1074,7 @@ def test_shell_relations_only_reach_first_batch_and_workers_cannot_add_shell():
     shell = dict(kind="attach", parent="Walls", child="Ceiling")
     other = dict(kind="support", parent="Floor", child="Prop9")
     binding["relations"] = [shell, None, dict(kind="contact", parent=None, child=[]), other]
-    batches = partition_object_batches(binding, first_batch_size=5)
+    batches = partition_object_batches(binding, first_batch_size=5, batch_size=5)
 
     def run(prompt, *_):
         worker = "Assigned anchors:" in prompt
@@ -871,19 +1090,21 @@ def test_parallel_compile_shares_images_isolates_usage_and_repairs_merged_group(
     binding = _binding(12)
     usage = [{"prior": True}]
     logs = {}
-    barrier = Barrier(3, timeout=5)
-    released = [Event(), Event(), Event()]
-    released[2].set()
+    batches = partition_object_batches(binding)
+    barrier = Barrier(len(batches), timeout=5)
+    released = [Event() for _ in batches]
+    released[-1].set()
 
     def run(prompt, images, model, local):
         assert model == "test-model"
         if "Repair ONLY" in prompt:
             assert "Unsupported anime part op 'unknown' in Prop7" in prompt
-            assert local is usage and usage == [{"prior": True}, {"batch": 0}, {"batch": 1}, {"batch": 2}]
+            assert local is usage and usage == [{"prior": True}] + [{"batch": i} for i in range(5)]
             assert _payload(prompt, "Current groups to repair:") == [dict(uid="Prop7", parts=[dict(op="unknown")])]
             return json.dumps(dict(groups=[_group("Prop7")]))
         assert images == [(tmp_path / "frame.jpg").resolve()]
-        index = 0 if "Hard requirements:" in prompt else 1 if "detail-5" in prompt else 2
+        assigned = _assigned_uids(prompt)
+        index = batches.index(assigned)
         logs[index] = local
         barrier.wait()
         assert released[index].wait(timeout=5)
@@ -891,22 +1112,22 @@ def test_parallel_compile_shares_images_isolates_usage_and_repairs_merged_group(
         local.append({"batch": index})
         if index:
             released[index - 1].set()
-        groups = [_group(uid) for uid in partition_object_batches(binding)[index]]
+        groups = [_group(uid) for uid in assigned]
         if index == 0:
             groups.insert(0, _group("Floor"))
-        elif index == 1:
+        elif index == 2:
             groups[-1]["parts"] = [dict(op="unknown")]
             groups.append(_group("Ceiling"))
         return json.dumps(dict(groups=groups, lighting=dict(ambient=.21 + index * .05)))
 
     _, spec = author.author_and_compile(obs, binding, tmp_path, model="test-model", usage=usage,
                                         runner=run, parallel_batches=True)
-    assert len({id(log) for log in logs.values()}) == 3
+    assert len({id(log) for log in logs.values()}) == 5
     assert _uids(spec) == ["Floor", *[f"Prop{i}" for i in range(12)]]
     assert spec["lighting"]["ambient"] == .21
     assert spec["groups"][8] == _group("Prop7")
     assert json.loads((tmp_path / "stage3_trace.json").read_text()) == [
-        dict(attempt=0, mode="parallel", batch_sizes=[3, 5, 4], status="error",
+        dict(attempt=0, mode="parallel", batch_sizes=[2, 3, 3, 3, 1], status="error",
              error="Unsupported anime part op 'unknown' in Prop7"),
         dict(attempt=1, mode="surgical", repair_uids=["Prop7"], status="ok"),
     ]
@@ -943,7 +1164,7 @@ def test_connected_scene_preserves_failed_output_on_normal_path(tmp_path, monkey
 ])
 def test_retry_only_invalid_worker_and_keep_each_usage_entry(failure, reason):
     usage = []
-    batches = partition_object_batches(_binding(), first_batch_size=5)
+    batches = partition_object_batches(_binding(), first_batch_size=5, batch_size=5)
 
     def run(prompt, images, model, local):
         worker = "Assigned anchors:" in prompt
@@ -970,7 +1191,7 @@ def test_retry_only_invalid_worker_and_keep_each_usage_entry(failure, reason):
 
 @pytest.mark.parametrize("index", [0, 1])
 def test_missing_assignment_rejected_after_one_retry_even_when_other_batch_emits_it(index):
-    batches = partition_object_batches(_binding(), first_batch_size=5)
+    batches = partition_object_batches(_binding(), first_batch_size=5, batch_size=5)
     missing = batches[index][-1]
     usage = []
     started = Barrier(2, timeout=5)
@@ -1023,7 +1244,7 @@ def test_parallel_truncated_uid_keeps_its_own_assignment_and_coverage():
             return json.dumps(dict(groups=[_group(uid) for uid in names[5:]]))
         return json.dumps(dict(groups=[_group(uid) for uid in names[:5]] + [_group(raw, yaw=90)]))
 
-    batches = partition_object_batches(binding, first_batch_size=5)
+    batches = partition_object_batches(binding, first_batch_size=5, batch_size=5)
     merged = _parallel(binding, run, batches=batches)
     assert merged["groups"] == [_group(uid) for uid in names]
 
@@ -1048,12 +1269,12 @@ def test_compile_matches_raw_binding_roles_and_metadata(tmp_path, parallel):
         assigned = names
         if parallel:
             assigned = ([author.sanitize_uid(o["uid"]) for o in _payload(prompt, "Assigned anchors:")]
-                        if "Assigned anchors:" in prompt else names[:3])
+                        if "Assigned anchors:" in prompt else names[:2])
         return json.dumps(dict(groups=[_group(uid, collider=False) for uid in assigned]))
 
     runner = Mock(side_effect=run)
     scene_dir, spec = author.author_and_compile(_observation(), binding, tmp_path, runner=runner, parallel_batches=parallel)
-    assert runner.call_count == (3 if parallel else 1)
+    assert runner.call_count == (4 if parallel else 1)
     assert _uids(spec) == names
     scene = author.Scene.load(scene_dir)
     assert author.fixed_uids(["Red Pot", "Blue-Vase"], binding) == {"Red Pot"}
@@ -1067,7 +1288,7 @@ def test_compile_matches_raw_binding_roles_and_metadata(tmp_path, parallel):
 @pytest.mark.parametrize("failure", ["parse", "exception"])
 def test_batch_failure_runs_full_repair_and_keeps_usage_and_images(tmp_path, failure, style):
     usage = []
-    started = Barrier(3, timeout=5)
+    started = Barrier(4, timeout=5)
     obs = dict(_observation(), key_views=[dict(image=str(tmp_path / "view.jpg"))])
 
     def run(prompt, images, model, local):
@@ -1083,12 +1304,12 @@ def test_batch_failure_runs_full_repair_and_keeps_usage_and_images(tmp_path, fai
                 raise RuntimeError("worker failed")
             return "bad"
         local.append({"worker": False})
-        return json.dumps(dict(groups=[_group(f"Prop{i}") for i in range(3)]))
+        return json.dumps(dict(groups=[_group(f"Prop{i}") for i in range(2)]))
 
     _, spec = author.author_and_compile(obs, _binding(style=style), tmp_path, runner=run,
                                         usage=usage, parallel_batches=True)
     assert len(spec["groups"]) == 10
-    assert usage == [{"worker": False}] + [{"worker": True}] * (4 if failure == "parse" else 2)
+    assert usage == [{"worker": False}] + [{"worker": True}] * (6 if failure == "parse" else 3)
     first, last = json.loads((tmp_path / "stage3_trace.json").read_text())
     assert first["mode"] == "parallel" and first["status"] == "error" and first["error"]
     assert last == dict(attempt=1, mode="full_fallback", status="ok")
@@ -1105,7 +1326,7 @@ def test_batch_failure_rejects_partial_full_repair(tmp_path, style, role):
             return json.dumps(dict(groups=[_group(f"Prop{i}") for i in range(9)]))
         if "Assigned anchors:" in prompt:
             raise RuntimeError("worker failed")
-        return json.dumps(dict(groups=[_group(f"Prop{i}") for i in range(3)]))
+        return json.dumps(dict(groups=[_group(f"Prop{i}") for i in range(2)]))
 
     with pytest.raises(ValueError, match="Missing required fixed bound object .*Prop9"):
         author.author_and_compile(_observation(), binding, tmp_path, runner=run, parallel_batches=True)
@@ -1113,8 +1334,8 @@ def test_batch_failure_rejects_partial_full_repair(tmp_path, style, role):
 
 
 @pytest.mark.parametrize("count,style,flag,injected,expected", [
-    (9, "toon", True, True, 1), (10, "ink", None, True, 1), (10, "ink", False, False, 1),
-    (10, "toon", None, False, 3), (10, "toon", True, True, 3),
+    (5, "toon", None, False, 1), (6, "toon", True, True, 3), (10, "ink", None, True, 1), (10, "ink", False, False, 1),
+    (10, "toon", None, False, 4), (10, "toon", True, True, 4),
     (10, "voxel", True, True, 1), (10, "lowpoly", None, False, 1),
 ])
 def test_batch_selection(monkeypatch, tmp_path, count, style, flag, injected, expected):
@@ -1135,6 +1356,23 @@ def test_batch_selection(monkeypatch, tmp_path, count, style, flag, injected, ex
         partition.assert_called_once_with(binding, is_arch_uid_fn=author._is_arch_uid)
     else:
         partition.assert_not_called()
+
+
+@pytest.mark.parametrize("count,sizes", [(6, [2, 3, 1]), (7, [2, 3, 2]), (8, [2, 3, 3]), (9, [2, 3, 3, 1])])
+def test_medium_scenes_parallelize_by_default(monkeypatch, tmp_path, count, sizes):
+    binding = _binding(count)
+    started = Barrier(len(sizes), timeout=5)
+
+    def request(prompt, images, *, model, usage, runner):
+        assert runner is None
+        started.wait()
+        return json.dumps(dict(groups=list(map(_group, _assigned_uids(prompt)))))
+
+    monkeypatch.setattr(author.agent, "request", request)
+    _, spec = author.author_and_compile(_observation(), binding, tmp_path, parallel_batches=None, runner=None)
+    assert _uids(spec) == [o["uid"] for o in binding["objects"]]
+    assert json.loads((tmp_path / "stage3_trace.json").read_text()) == [
+        dict(attempt=0, mode="parallel", batch_sizes=sizes, status="ok")]
 
 
 def test_world_failure_never_uses_surgical_repair(monkeypatch, tmp_path):
@@ -1162,7 +1400,7 @@ def test_parallel_worker_retry_requests_raw_uid_at_truncation_boundary():
         assert raw in requested and short + "_" not in requested
         return json.dumps(dict(groups=[_group(uid) for uid in requested]))
 
-    merged = _parallel(binding, run, batches=partition_object_batches(binding, first_batch_size=5))
+    merged = _parallel(binding, run, batches=partition_object_batches(binding, first_batch_size=5, batch_size=5))
     assert {author.sanitize_uid(g["uid"]) for g in merged["groups"]} == {
         short, short + "_", *{f"Prop{i}" for i in range(1, 10) if i != 5}
     }
@@ -1814,3 +2052,45 @@ def test_unprintable_compiler_exceptions_are_preserved(monkeypatch, tmp_path):
                                   runner=Mock(return_value=json.dumps(spec)), max_repairs=0)
     trace, = json.loads((tmp_path / "stage3_trace.json").read_text())
     assert trace["status"] == "error" and "Invalid part in Prop0:" in trace["error"]
+
+
+def test_parallel_surgical_repair_accepts_unchanged_echo_regardless_of_order():
+    binding = _binding(2)
+    orig_a, orig_b = _box("Prop0", .15, .45, x=-1.), _box("Prop1", .15, .45, x=1.)
+    fixed_a, fixed_b = _box("Prop0", 0., .3, x=-1.), _box("Prop1", 0., .3, x=1.)
+    spec = dict(groups=[orig_a, orig_b])
+    components = [(["Prop0"], "Floating floor-mounted object Prop0"),
+                  (["Prop1"], "Floating floor-mounted object Prop1")]
+
+    def runner(prompt, images, model, usage):
+        # Worker 1 echoes unchanged original Prop0 AFTER Worker 0 already repaired Prop0.
+        if '"Prop0"' in prompt and "Floating floor-mounted object Prop0" in prompt:
+            return json.dumps(dict(groups=[fixed_a, orig_b]))
+        return json.dumps(dict(groups=[orig_a, fixed_b]))
+
+    merged = batch_author.run_parallel_surgical_repair(
+        _observation(), binding, spec, components, [], style="toon", model=None, usage=None,
+        runner=runner, compact_anchors_fn=author._compact_anchors)
+    assert merged["groups"] == [fixed_a, fixed_b]
+
+
+def test_full_fallback_after_failed_parallel_repair_still_enforces_required_uids(monkeypatch, tmp_path):
+    binding = _binding(2)
+    for obj in binding["objects"]:
+        obj.update(role="static", mount="floor")
+    bad = dict(groups=[_box("Prop0", .15, .45, x=-1.), _box("Prop1", .15, .45, x=1.)])
+    partial = dict(groups=[_box("Prop0", 0., .3, x=-1.)])
+    calls = []
+
+    def runner(prompt, images, model, usage):
+        calls.append(prompt)
+        if len(calls) == 1:
+            return json.dumps(bad)
+        if len(calls) <= 3:
+            return "{malformed"
+        return json.dumps(partial)
+
+    monkeypatch.setattr(batch_author, "author_images", lambda *_: [])
+    with pytest.raises(ValueError, match="Missing required fixed bound object ID\\(s\\): \\['Prop1'\\]"):
+        author.author_and_compile(_observation(), binding, tmp_path, runner=runner,
+                                  max_repairs=2, parallel_batches=True)

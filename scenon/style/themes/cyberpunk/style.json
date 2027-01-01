@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "id": "cyberpunk",
+  "label": "Cyberpunk · Rain at Midnight",
+  "base_style": "endfield",
+  "description": "Midnight rain catches on the ribbed steel deck. Cyan wayfinding strips trace indigo panels, with hot pink warning lamps mirrored in polished titanium.",
+  "guidance": "Keep the room readable in layers of ink, slate and violet. Pick out existing cabinet edges and table hardware with cold silver. Reserve cyan for narrow light strips and magenta for warning indicators. Leave broad panels quiet and cool.",
+  "palette": ["#0e1228", "#3d4666", "#465178", "#554d7a", "#9eb0d1", "#00f0ff", "#ff2e97"],
+  "role_colors": {"glass": "#506b98", "warning": "#ff2e97"},
+  "atmosphere": {"preset": "cyber_rain", "color": "#00f0ff", "secondary_color": "#8ab4f8", "density": 1.15, "wind": 0.25, "flicker": 0.35},
+  "materials": {
+    "cast_concrete": {"tint_hex": "#3d4666", "roughness_scale": 0.72, "metallic_bias": 0.0},
+    "modular_panel": {"tint_hex": "#465178", "roughness_scale": 0.68},
+    "ribbed_deck": {"tint_hex": "#3b4566", "roughness_scale": 0.55, "metallic_bias": 0.08},
+    "carbon_weave": {"tint_hex": "#383f59"},
+    "anodized_slate": {"tint_hex": "#4e5c82", "roughness_scale": 0.55},
+    "brushed_titanium": {"tint_hex": "#9eb0d1", "roughness_scale": 0.38, "metallic_bias": 0.12},
+    "technical_polymer": {"tint_hex": "#554d7a"}
+  },
+  "emissive": {"primary_hex": "#00f0ff", "secondary_hex": "#ff2e97", "strength": 1.55},
+  "lighting": {
+    "ambient_color": "#6c78b8", "ambient": 0.62,
+    "sun_color": "#b8e6ff", "sun_energy": 1.48,
+    "sky_top": "#0e1228", "sky_horizon": "#2b1f4d",
+    "ground_horizon": "#1a1733", "sky_ground": "#0c0e1c",
+    "shadow_tint": "#453f7d", "outline_color": "#090c1a",
+    "bloom_intensity": 0.24, "ink": 0.38
+  }
+}

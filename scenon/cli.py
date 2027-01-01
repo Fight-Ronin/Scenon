@@ -80,11 +80,14 @@ def doctor(args):
     tools = _tool_checks()
     try:
         from .adapters.hero_providers import provider_availability
+        from .adapters.concept_providers import concept_provider_availability
     except ImportError:
         # Doctor must still report missing core dependencies in a bare installation.
         hero_providers = {}
+        concept_providers = {}
     else:
         hero_providers = provider_availability()
+        concept_providers = concept_provider_availability()
     checks = {**core, **world, **video, **tools}
     required = set(core)
     if args.strict:
@@ -93,7 +96,8 @@ def doctor(args):
     python = {"executable": sys.executable, "version": sys.version.split()[0]}
     if args.json:
         print(json.dumps(dict(python=python, core=core, optional_world=world, optional_video=video,
-                              tools=tools, hero_providers=hero_providers, ok=ok), indent=2))
+                              tools=tools, hero_providers=hero_providers, concept_providers=concept_providers,
+                              ok=ok), indent=2))
     else:
         hints = {**dict.fromkeys(core, "pip install scenon"),
                  **dict.fromkeys(world, 'pip install "scenon[world]"'),
@@ -114,6 +118,8 @@ def doctor(args):
             print(f"{marker:10} {name:20} {detail}".rstrip())
         print(f"{'[OPTIONAL]':10} {'hero_providers':20} " +
               " ".join(f"{name}={available}" for name, available in hero_providers.items()))
+        print(f"{'[OPTIONAL]':10} {'concept_providers':20} " +
+              " ".join(f"{name}={available}" for name, available in concept_providers.items()))
     return 0 if ok else 1
 
 
@@ -153,9 +159,15 @@ def main(argv=None):
 
     from .create.restyle import configure as configure_restyle
     configure_restyle(commands.add_parser("restyle", help="Replay a checkpoint and its verified assets offline in a new style"))
+    from .style.theme_cli import configure as configure_theme
+    configure_theme(commands.add_parser("theme", help="List, inspect, or compile StyleSpec theme packs"))
+    from .create.edit import configure as configure_edit
+    configure_edit(commands.add_parser("edit", **({"help": "Edit a Creation checkpoint in natural language"} if util.find_spec("numpy") else {})))
 
     from .delivery import configure as configure_delivery
     configure_delivery(commands.add_parser("deliver", help="Package and verify a standalone editable Godot world"))
+    from .delivery.showcase import configure as configure_showcase
+    configure_showcase(commands.add_parser("showcase", help="Build an offline interactive multi-world comparison showcase HTML"))
 
     diagnostics = commands.add_parser("doctor", help="Check Python dependencies, cached models, Godot and Blender")
     diagnostics.add_argument("--json", action="store_true", help="Print machine-readable diagnostics")
@@ -163,4 +175,10 @@ def main(argv=None):
     diagnostics.set_defaults(run=doctor)
 
     args = parser.parse_args(argv)
-    return args.run(args)
+    try:
+        return args.run(args)
+    except subprocess.TimeoutExpired as exc:
+        if args.command != "edit":
+            raise
+        stage = "Godot delivery" if "--script" in exc.cmd else "Edit planning"
+        args.parser.error(f"{stage} timed out after {exc.timeout} seconds")

@@ -11,15 +11,19 @@ uniform vec3 facet : source_color;
 uniform bool has_color;
 uniform vec3 tint : source_color = vec3(1.);
 uniform float selected = 0.;
+uniform float emission_gain = 1.0;
 uniform bool comic = false;
 uniform float window_glow = 1.;
+uniform float night_window_glow = 0.;
 varying vec3 loc;
 varying vec3 axes;
 varying vec3 world;
+varying vec3 w_norm;
 void vertex(){
  loc=VERTEX;
  axes=NORMAL;
  world=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
+ w_norm = mat3(MODEL_MATRIX) * NORMAL;
 }
 float hash21(vec2 p){
  vec3 v=fract(p.xyx*vec3(.1031,.103,.0973));
@@ -36,6 +40,25 @@ float wash(vec2 p){
 float line(float t,float radius){
  float w=clamp(fwidth(t)*.7,.0001,.07);
  return 1.-smoothstep(radius-w,radius+w,abs(t));
+}
+float hatch_stroke(float phase, float stroke_w){
+ // Filter the unwrapped phase, then resolve subpixel stripes to their mean coverage.
+ float footprint=max(fwidth(phase),.0001);
+ float d=abs(fract(phase)-.5);
+ float half_px=.5*footprint;
+ float overlap=min(d+half_px,stroke_w)-max(d-half_px,-stroke_w);
+ float coverage=clamp(overlap/footprint,0.,1.);
+ return mix(coverage,2.*stroke_w,smoothstep(.32,.70,footprint));
+}
+float triplanar_hatch(vec3 wp, vec3 wn, float freq, float stroke_w){
+ vec3 tw = pow(abs(normalize(wn)), vec3(4.0));
+ tw /= max(tw.x + tw.y + tw.z, 1e-4);
+ // The frequency sign flips the diagonal on all three planes.
+ vec2 axis=vec2(abs(freq),-freq)*.70710678;
+ vec3 strokes=vec3(hatch_stroke(dot(wp.yz,axis),stroke_w),
+                   hatch_stroke(dot(wp.xz,axis),stroke_w),
+                   hatch_stroke(dot(wp.xy,axis),stroke_w));
+ return dot(tw,strokes);
 }
 void fragment(){
  vec3 n=normalize(axes);
@@ -160,23 +183,30 @@ void fragment(){
  glow*=smoothstep(-.1,.12,cos(window.y*2.8-.48*window.x));
  glow*=smoothstep(-.98,-.15,n.y);
  color*=mix(vec3(.96,.974,1.015),vec3(1.19,1.114,.997),glow*.75*window_glow);
- // Local pigment follows edits. Leave lit faces and polished materials clean.
+ // Keep only the worn crease in the pigment.
  if(comic && family!=3 && family!=4 && family<6){
-   float band=dot(p,vec2(24.,-32.))+.19*wide;
-   float footprint=fwidth(band);
-   float aa=clamp(.53*footprint,.015,.26);
-   float hatch=1.-smoothstep(.105-aa,.105+aa,abs(fract(band)-.5));
-   float broken=smoothstep(.32,.64,wide+.21*(wear-.5));
-   float shade=1.-smoothstep(.22,.84,dot(color,vec3(.25,.64,.11))+.32*n.y);
-   float press=hatch*broken*shade*(1.-smoothstep(.27,.58,footprint));
-   color=mix(color,dark,detail*min(.75,.71*press+.35*clear*edge*wear));
+   color=mix(color,dark,detail*.18*clear*edge*wear);
  }
  ALBEDO=max(color*color,vec3(.004));
  ROUGHNESS=gloss;
- EMISSION=selected*vec3(.55,.23,.04)*(.22+rim)+ALBEDO*vec3(.115,.125,.175)+detail*glint*vec3(1.,.9,.72)*(.44+.56*color)*(.68+.32*trust);
+ vec3 ambient_fill = ALBEDO * vec3(.115,.125,.175);
+ if(comic && family!=3 && family!=4 && family<6){
+   float sh1=triplanar_hatch(world,w_norm,18.0,.10);
+   float sh2=triplanar_hatch(world,w_norm,-21.0,.085);
+   ambient_fill *= 1. - detail * min(.52, sh1*.30 + sh2*.28);
+ }
+ EMISSION=selected*vec3(.55,.23,.04)*(.22+rim)+ambient_fill+detail*glint*vec3(1.,.9,.72)*(.44+.56*color)*(.68+.32*trust);
+ if(family==6 && night_window_glow>0.){
+  vec2 cell=floor(world.xz*.45)+floor(world.y*.35)*vec2(13.7,7.3);
+  float seed=hash21(cell);
+  float lit=smoothstep(.18,.42,seed);
+  vec3 warm=mix(vec3(1.,.74,.40),vec3(1.,.88,.64),fract(seed*7.13));
+  ALBEDO*=1.-.35*night_window_glow;
+  EMISSION+=warm*(.18+.64*lit)*night_window_glow*emission_gain;
+ }
  if(family==9 || family==7){
   ALBEDO=vec3(0.);
-  EMISSION=base*base*(family==7?1.55:1.)+selected*vec3(.16,.06,0.);
+  EMISSION=base*base*(family==7?1.55:1.)*emission_gain+selected*vec3(.16,.06,0.);
  }
 }
 void light(){
@@ -185,6 +215,12 @@ void light(){
  float gate=smoothstep(-.05,.09,x);
  float steps=gate*(.23+.36*smoothstep(.24,.32,x)+.41*smoothstep(.64,.75,x));
  float shade=mix(max(x,0.),steps,comic?1.:.76);
+ if(comic && family!=3 && family!=4 && family<6){
+   float lum_lit = clamp(shade * ATTENUATION, 0.0, 1.0);
+   float h1=triplanar_hatch(world,w_norm,18.0,.10)*(1.0-smoothstep(0.28,0.62,lum_lit));
+   float h2=triplanar_hatch(world,w_norm,-21.0,.085)*(1.0-smoothstep(0.06,0.30,lum_lit));
+   shade*=1.-detail*min(.68,h1*.42+h2*.40);
+ }
  DIFFUSE_LIGHT+=shade*LIGHT_COLOR*ATTENUATION*mix(vec3(.78,.88,1.19),vec3(1.12,.99,.87),.46+.47*shade)/3.14159;
  float a=max(dot(NORMAL,normalize(LIGHT+VIEW)),0.);
  float shine=.021*smoothstep(.82,.96,a);

@@ -1,8 +1,12 @@
 """Select sharp frames and register calibrated views with COLMAP."""
 from contextlib import contextmanager
 from dataclasses import dataclass
+from inspect import getattr_static
 from itertools import islice
+import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import warnings
 
 import cv2
 import numpy as np
@@ -247,15 +251,13 @@ def extract_keyframes(input_path, images, max_frames=48, max_edge=960, *, adapti
     return frames
 
 
-def run_sfm(frames, sfm, matcher, *, colmap=pycolmap):
-    """Return the largest undistorted model and its sparse observation tracks."""
-    if matcher not in {"auto", "sequential", "exhaustive"}:
-        raise ValueError(f"Unknown feature matcher: {matcher}")
-    images, db, models = sfm / "input", sfm / "database.db", sfm / "models"
-    models.mkdir()
+def _map_model(frames, images, work, matcher, camera_model, colmap):
+    """Fit one lens model using its own database and the shared input images."""
+    db, models = work / "database.db", work / "models"
+    models.mkdir(parents=True)
     shared = len({f.size for f in frames}) == 1
     mode = colmap.CameraMode.SINGLE if shared else colmap.CameraMode.PER_IMAGE
-    reader = colmap.ImageReaderOptions(camera_model="SIMPLE_RADIAL")
+    reader = colmap.ImageReaderOptions(camera_model=camera_model)
     extract_opts = colmap.FeatureExtractionOptions(num_threads=4)
     extract_opts.sift.peak_threshold = 0.004
     extract_opts.sift.domain_size_pooling = True
@@ -274,13 +276,28 @@ def run_sfm(frames, sfm, matcher, *, colmap=pycolmap):
     mapping = colmap.IncrementalPipelineOptions(min_model_size=5, random_seed=0, num_threads=1)
     reconstructions = colmap.incremental_mapping(db, images, models, options=mapping)
     largest = max(reconstructions, key=lambda i: reconstructions[i].num_reg_images(), default=None)
-    registered = reconstructions[largest].num_reg_images() if largest is not None else 0
+    if largest is None:
+        return None, None
+    return reconstructions[largest], models / str(largest)
+
+
+def _mean_error(recon):
+    if recon is None:
+        return math.inf
+    errors = np.fromiter((p.error for p in recon.points3D.values()), dtype=float)
+    valid = errors[np.isfinite(errors) & (errors >= 0.)]
+    return float(valid.mean()) if len(valid) else math.inf
+
+
+def _extract_usable(frames, recon_dir, recon, images, undistorted_dir, colmap):
+    """Undistort one reconstruction and validate its views and sparse tracks."""
+    registered = recon.num_reg_images() if recon is not None else 0
     if registered < 5:
         raise _SfMRecoveryError(f"SfM registered {registered}/{len(frames)} frames; at least 5 "
                                 "overlapping views with texture and camera translation are required")
-    undistorted = sfm / "undistorted"
-    colmap.undistort_images(undistorted, models / str(largest), images, num_threads=4)
-    model = colmap.Reconstruction(undistorted / "sparse")
+    undistorted_dir.mkdir()
+    colmap.undistort_images(undistorted_dir, recon_dir, images, num_threads=4)
+    model = colmap.Reconstruction(undistorted_dir / "sparse")
     points, indices = [], {}
     for pid, point in model.points3D.items():
         if 0. <= point.error <= 4. and point.track.length() >= 2 and np.isfinite(point.xyz).all():
@@ -304,7 +321,7 @@ def run_sfm(frames, sfm, matcher, *, colmap=pycolmap):
                              if p.point3D_id in indices], dtype=int)
         if not np.any((points[observed] - pose[:3, 3]) @ pose[:3, 2] > 0):
             continue
-        original = reconstructions[largest].find_image_with_name(frame.name).camera
+        original = recon.find_image_with_name(frame.name).camera
         views.append(CameraView(frame, (camera.width, camera.height), k, pose, observed,
                                 tuple(original.params)))
     if not len(points) or len(views) < 5:
@@ -315,6 +332,56 @@ def run_sfm(frames, sfm, matcher, *, colmap=pycolmap):
     if max_spread <= 1e-6:
         raise _SfMRecoveryError("Invalid SfM reconstruction: insufficient camera translation")
     return views, points
+
+
+def _choose_model(frames, images, sfm, matcher, colmap, staging):
+    """Compare usable views only after validating each lens in isolation."""
+    radial_dir, opencv_dir = staging / "radial", staging / "opencv"
+    recon, path = _map_model(frames, images, sfm, matcher, "SIMPLE_RADIAL", colmap)
+    # Require an explicit model ID, including for backends with dynamic attributes.
+    model_ids = getattr(colmap, "CameraModelId", None)
+    can_retry = len(frames) > 0 and getattr_static(model_ids, "OPENCV", None) is not None
+    try:
+        primary = _extract_usable(frames, path, recon, images, radial_dir, colmap)
+    except _SfMRecoveryError as exc:
+        if not can_retry:
+            raise
+        primary, primary_error = None, exc
+    else:
+        if not can_retry:
+            return radial_dir, primary
+        reg_ratio = recon.num_reg_images() / len(frames)
+        mean_err = _mean_error(recon)
+        max_k1 = max((abs(c.params[3]) for c in recon.cameras.values() if len(c.params) >= 4), default=0.)
+        if not (reg_ratio < .85 or mean_err > 1.2 or max_k1 > .18):
+            return radial_dir, primary
+
+    try:
+        other, path = _map_model(frames, images, sfm / "opencv", matcher, "OPENCV", colmap)
+        candidate = _extract_usable(frames, path, other, images, opencv_dir, colmap)
+    except (RuntimeError, ValueError, OSError) as exc:
+        if primary is None:
+            raise primary_error from exc
+        if not isinstance(exc, _SfMRecoveryError):
+            warnings.warn(f"OPENCV calibration failed, retaining SIMPLE_RADIAL: {exc}", RuntimeWarning)
+        return radial_dir, primary
+
+    if primary is None or len(candidate[0]) > len(primary[0]):
+        return opencv_dir, candidate
+    if len(candidate[0]) == len(primary[0]) and _mean_error(other) <= .90 * mean_err:
+        return opencv_dir, candidate
+    return radial_dir, primary
+
+
+def run_sfm(frames, sfm, matcher, *, colmap=pycolmap):
+    """Publish the selected undistorted images alongside their validated tracks."""
+    if matcher not in {"auto", "sequential", "exhaustive"}:
+        raise ValueError(f"Unknown feature matcher: {matcher}")
+    sfm.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=sfm) as staging:
+        selected, result = _choose_model(frames, sfm / "input", sfm, matcher, colmap, Path(staging))
+        selected.rename(sfm / "undistorted")
+        return result
 
 
 def align_and_scale_poses(views, points, scale_meters=None, scene_height_m=2.6):
@@ -338,17 +405,22 @@ def align_and_scale_poses(views, points, scale_meters=None, scene_height_m=2.6):
 
 
 def _detail_image(image, view):
-    """Undo the registered SIMPLE_RADIAL lens in the original pixel grid."""
-    f, cx, cy, k1 = view.radial
+    """Undo the registered SIMPLE_RADIAL or OPENCV lens in the original pixel grid."""
+    if len(view.radial) == 4:
+        fx, cx, cy, k1 = view.radial
+        fy = fx
+        dist = np.array([k1, 0., 0., 0.])
+    else:
+        fx, fy, cx, cy, k1, k2, p1, p2 = view.radial
+        dist = np.array([k1, k2, p1, p2])
     sx, sy = np.array(image.shape[1::-1]) / view.frame.size
-    source_k = np.array([[f*sx,0,cx*sx-.5],[0,f*sy,cy*sy-.5],[0,0,1.]])
+    source_k = np.array([[fx*sx, 0, cx*sx-.5], [0, fy*sy, cy*sy-.5], [0, 0, 1.]])
     size = tuple(round(a*b) for a,b in zip(view.size, (sx,sy)))
     target_k = view.k.copy()
     target_k[:2,2] += .5
     target_k[:2] *= (np.array(size)/view.size)[:,None]
     target_k[:2,2] -= .5
-    grid = cv2.initUndistortRectifyMap(source_k, np.array([k1,0.,0.,0.]), None,
-                                      target_k, size, cv2.CV_32FC1)
+    grid = cv2.initUndistortRectifyMap(source_k, dist, None, target_k, size, cv2.CV_32FC1)
     return cv2.remap(image, *grid, cv2.INTER_LINEAR)
 
 

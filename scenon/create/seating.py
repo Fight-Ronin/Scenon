@@ -5,7 +5,8 @@ import re
 
 import numpy as np
 
-from ..core.placement import _surface
+from ..core.placement import _surface, check as check_relations
+from ..core.sweep import wall_panels
 from .bind import (_dependent_closure, _is_arch_uid, _is_finite_num, _is_finite_vec3,
                    _valid_contact_normal, sanitize_uid)
 from .geometry import collision_diagnostics
@@ -73,6 +74,54 @@ def _components(neighbors):
 
 def _penetration(a, b):
     return (np.minimum(a[1], b[1]) - np.maximum(a[0], b[0])).min()
+
+
+def validate_object_support(scene, binding, uid):
+    """An attachment frame alone cannot establish vertical load-bearing contact."""
+    parents = {edge["parent"] for edge in _iter_relations(binding)
+               if edge["child"] == uid and edge["kind"] in ("support", "attach")}
+    if not parents or uid in parents or not parents <= scene.instances.keys():
+        raise ValueError(f"Object mount {uid} requires a support or attach relation to a valid parent")
+    edges = [dict(kind="support", parent=parent, child=uid) for parent in sorted(parents)]
+    if not check_relations(scene, edges)["passed"]:
+        raise ValueError(f"Floating or unstable object {uid} lacks vertical support from {sorted(parents)}")
+
+
+def validate_surface_mount(scene, binding, uid, mount, observation):
+    """Require contact with every named parent or with a compiled structural surface."""
+    mesh = scene.instances[uid].world_mesh()
+    limit = .05 + TOL
+    down = [0, -1, 0]
+
+    def touches(parent, axis):
+        gap, _, _, count = _surface(parent, mesh, axis)
+        return count > 0 and gap is not None and abs(gap) <= limit
+
+    # A new attach edge has no previous rigid frame. Check that the parent
+    # actually meets the child, from above for hanging fixtures.
+    parents = {e["parent"] for e in _iter_relations(binding) if e["kind"] == "attach" and e["child"] == uid}
+    if parents:
+        axes = [down] if mount == "ceiling" else ([1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1])
+        for parent in sorted(parents):
+            if parent == uid or parent not in scene.instances:
+                raise ValueError(f"Invalid attachment parent {parent} for {uid}")
+            support = scene.instances[parent].world_mesh()
+            if not any(touches(support, axis) for axis in axes):
+                raise ValueError(f"Floating {mount} mount {uid} lacks contact with attachment parent {parent}")
+        return
+
+    indoor = observation.get("has_ceiling") is not False
+    for key, instance in scene.instances.items():
+        if key == uid or not _is_arch_uid(key):
+            continue
+        if mount == "wall":
+            for panel, axis in wall_panels(instance.world_mesh()):
+                if touches(panel, axis) or touches(panel, -axis):
+                    return
+        elif indoor and key.lower().startswith(("ceiling", "roof")) and touches(instance.world_mesh(), down):
+            return
+
+    raise ValueError(f"Floating {mount} mount {uid} requires surface contact or a valid attachment")
 
 
 def _within_support_gap(support, shifted):

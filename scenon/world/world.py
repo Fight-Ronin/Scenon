@@ -8,6 +8,7 @@ import trimesh as tm
 
 from scenon.core.json_io import read
 from scenon.core.scene import Scene
+from scenon.core.terrain import check_precision, map_painted_terrain, validate_instance
 from scenon.style.color import hex_to_linear_rgb
 from .ops import expand
 from .primitives import _bounds, ident, STYLES
@@ -25,6 +26,8 @@ def paint(parts):
     painted=[]
     for _,source,hexval in parts:
         if not re.fullmatch('#[0-9a-fA-F]{6}',hexval):raise ValueError('Invalid color')
+        if source.metadata.get("terrain"):
+            check_precision(source.triangles)
         m=source.copy()
         m.unmerge_vertices()
         m.visual.vertex_colors = np.r_[np.rint(hex_to_linear_rgb(hexval) * 255), 255].astype("u1")
@@ -34,6 +37,13 @@ def paint(parts):
     if not np.isfinite(mesh.vertices).all() or np.any(mesh.area_faces<=0):
         raise ValueError('Degenerate output triangles')
     return mesh
+
+
+def voxelize_solids(parts, pitch, voxelize):
+    """Preserve continuous slopes and exact terrain collisions in Voxel scenes."""
+    ground = [p for p in parts if p[1].metadata.get("terrain")]
+    solids = [p for p in parts if not p[1].metadata.get("terrain")]
+    return (voxelize(solids, pitch) if solids else []) + ground
 
 
 def _geometry(asset, images, voxel, voxelize, target=None):
@@ -56,7 +66,7 @@ def _geometry(asset, images, voxel, voxelize, target=None):
             if np.any(np.abs((hi - lo) - target.extents) > 2 * asset['pitch']):
                 for _, mesh, _ in parts:
                     mesh.vertices = (mesh.vertices - lo) / (hi - lo) * target.extents + target.bounds[0]
-        parts=voxelize(parts,asset['pitch'])
+        parts = voxelize_solids(parts, asset['pitch'], voxelize)
     return parts
 
 def _parts_and_collision(asset, images, voxel, voxelize=blocks):
@@ -106,9 +116,16 @@ def assemble(out, assets, instances, meshes, collisions=None):
     for instance in instances:
         uid = ident(instance["id"])
         name = instance["asset"]
+        has_terrain = any(p["op"] == "terrain" for p in assets[name].get("parts", []))
+        if has_terrain:
+            validate_instance(instance)
         pose = tm.transformations.rotation_matrix(np.deg2rad(instance.get("yaw", 0)), [0, 1, 0])
         pose[:3, 3] = instance.get("at", [0, 0, 0])
-        scene.add_world(uid, name, pose, meshes[name], assets[name].get("surface", {}),
+        mesh = meshes[name]
+        if has_terrain:
+            mesh = mesh.copy()
+            map_painted_terrain(mesh, tm.transform_points(mesh.vertices, pose))
+        scene.add_world(uid, name, pose, mesh, assets[name].get("surface", {}),
                         (collisions or {}).get(name))
     return scene.save(out)
 

@@ -649,18 +649,18 @@ def test_worker_grounding_is_enabled_by_any_mount_key(style):
     assert _payload(prompt, "Assigned anchors:") == author._compact_anchors(binding)
 
 
-# UTF-8 prompt snapshots from 4f80dce, independent of a local Git checkout.
+# UTF-8 prompt snapshots updated for 8.9A/B organic & part-budget guidance and 9.0.1 genshin rug guidance.
 @pytest.mark.parametrize("style,single,worker", [
-    ("toon", "bd5fe9f5466562b796a4cd1c43c5cd29b0a178f170016aadcbcad61fa5f0d0ec",
-     "b9c65b7131457b4e1276e53c70fec38528b874605d1e97b4e348cd7d5e011472"),
-    ("ink", "9544872cbed494d0f391214fe8db3a7ca6fa5138e5d483a40137288d6da4ecaf",
-     "daf54caa5fa4f63f41a619c638c56977bf80fd8e9599c28a253c5de20d619273"),
-    ("genshin", "c61d9af39817b25d767236063573c5742a4bac794a7b34279a9c965969866fe1",
-     "d99d9e9ec989fba3d58a531f3087e92c87674a22e16abde1acf2eca73e16ae52"),
-    ("endfield", "47971841aeb841b840f446373bf1bb3ad6b028bc1f737310ac04f0997028195b",
-     "e0aaf76d7ff71638ef2ca25e17321fd409e3c39f15ea307c9f296ab4aef68054"),
-    ("lowpoly", "7971fd2c01734bd456d512a46be6961ea0cc587ddbcfe4730d7daa2702205758", None),
-    ("voxel", "b21733b06060a48b21f817d9f9ef938248ec2b2cf2d797f1d47d0d482dbd0f72", None),
+    ("toon", "060b481d67baf43437d64fb908b04b7b781aa7d7040fdd3bd3b7f2ba438dae7f",
+     "ec451741465cd1443f6372014a455f1cb28720e45cfbe7e897bde20a3685d4ec"),
+    ("ink", "8be3da86c89adcd43e0f33e06e04db2a8d2b83dc158353de11469a47e3df4c8f",
+     "06a70007e7bf8b3ff970b4bc62cb8be7675e9190f88225aacd8beeab50c6f264"),
+    ("genshin", "f506818eff92635ae818c69cb92ca1c2e7607947e7deec7d9347575dd8a8676a",
+     "fc31bcf50ddc70a010199292d0b45300ca83238ff6c2c17924ed2990fa26d754"),
+    ("endfield", "7cbdbdbe37d9fa6bc44a54b062ff58819d1bb1d2afa834b5a2ae43a1908839f7",
+     "51b44a788bd7d770c3f2ae2b49d8bb825abb1946df6054c5d5bad46b7a049627"),
+    ("lowpoly", "9c9ed7b81fd75fc47c6e0197e7852e573e4e08f63a6f335b00b35b40dd673a3d", None),
+    ("voxel", "ade89575d987090c091646bf59e9e9c96add0b236fad75a5f61715d516ac90dd", None),
 ])
 def test_legacy_indoor_prompt_bytes(style, single, worker):
     observation, binding = dict(_observation(), has_ceiling=True), _binding(2, style)
